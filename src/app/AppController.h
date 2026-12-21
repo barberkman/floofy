@@ -2,6 +2,7 @@
 
 #include "ClipboardSync.h"
 #include "SlaveListModel.h"
+#include "SyncListModel.h"
 #include "TransferModel.h"
 #include "core/OutQueue.h"
 #include "core/SecureChannel.h"
@@ -26,6 +27,7 @@ class BulkHub;
 class MasterHub;
 class SlaveSession;
 }
+class FolderWatcher;
 class InputCapture;
 class InputInjector;
 
@@ -45,6 +47,10 @@ class AppController : public QObject
     Q_PROPERTY(QVariantList fileTargets READ fileTargets NOTIFY fileTargetsChanged)
     // Files picked but not sent yet, as {name, size}. Nothing leaves this PC before Upload.
     Q_PROPERTY(QVariantList pendingFiles READ pendingFiles NOTIFY pendingFilesChanged)
+
+    // Folder sync: the pairs this PC takes part in. The master defines them; a slave sees the
+    // ones the connected master defined for it and adds its own folder to each.
+    Q_PROPERTY(SyncListModel *syncPairs READ syncPairs CONSTANT)
 
     // Master
     Q_PROPERTY(SlaveListModel *slaves READ slaves CONSTANT)
@@ -90,6 +96,22 @@ public:
     // Sends the pending files to that PC (a slave's id, or 0 for the master).
     Q_INVOKABLE void uploadPendingFiles(int peerId);
     Q_INVOKABLE void cancelTransfer(int transferId);
+
+    SyncListModel *syncPairs() { return &m_syncPairs; }
+    // Opens the folder picker. The folder as Windows writes it; empty when it is cancelled.
+    Q_INVOKABLE QString pickFolder(const QString &current);
+    // Why that folder cannot be this PC's folder of the pair (empty id: a new pair), or nothing.
+    Q_INVOKABLE QString syncFolderConflict(const QString &id, const QString &folder) const;
+    // Master: adds a pair (empty id) or changes one.
+    Q_INVOKABLE void saveSyncPair(const QString &id, const QString &name, int slaveId, bool toSlave,
+                                  bool automatic, const QString &folder);
+    Q_INVOKABLE void removeSyncPair(const QString &id);
+    Q_INVOKABLE QVariantMap syncPairDetails(const QString &id) const; // name, slaveId, toSlave, automatic, folder
+    // Slave: picks this PC's folder for a pair.
+    Q_INVOKABLE void chooseSyncFolder(const QString &id);
+    // withDelete: also move what the source does not have to the Recycle Bin. confirmed: the
+    // user agreed to a first pass that replaces files.
+    Q_INVOKABLE void syncNow(const QString &id, bool withDelete, bool confirmed);
 
     SlaveListModel *slaves() { return &m_slaves; }
     bool sharing() const { return m_sharing; }
@@ -144,6 +166,9 @@ private:
     void applyRole();
     void stopRole();
     QString peerName(int peerId) const;
+    void onSyncPairs(int peerId, const QList<floofy::SyncPair> &pairs);
+    void applySync();
+    void refreshSyncPeers();
     void refreshScreens();
     void normalizeLayout();
     void applyLayout();
@@ -165,6 +190,8 @@ private:
     QSet<int> m_fileTargets; // peers whose bulk connection is up
     QStringList m_pendingFiles;
     int m_nextTransferId = 1;
+    SyncListModel m_syncPairs;
+    QHash<QString, FolderWatcher *> m_watchers; // by pair id: the source folders that sync by themselves
     floofy::OutQueue m_queue;
     floofy::MasterHub *m_hub = nullptr;      // while this PC is the master
     floofy::SlaveSession *m_slave = nullptr; // while this PC is a slave

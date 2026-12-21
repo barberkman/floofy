@@ -1,7 +1,9 @@
 #pragma once
 
 #include <QByteArray>
+#include <QList>
 #include <QString>
+#include <QStringList>
 
 #include <optional>
 #include <variant>
@@ -9,7 +11,7 @@
 // Messages sent over the two encrypted TCP connections (control and bulk).
 namespace floofy {
 
-constexpr quint8 kProtocolVersion = 1;
+constexpr quint8 kProtocolVersion = 2;
 constexpr quint16 kDefaultPort = 47600;
 // Largest frame accepted: a clipboard image at its cap plus overhead.
 constexpr quint32 kMaxFrameSize = 40u * 1024 * 1024;
@@ -25,6 +27,11 @@ enum : quint8 { Left = 1, Right = 2, Middle = 3, X1 = 4, X2 = 5 };
 }
 namespace ClipboardKind {
 enum : quint8 { Text = 1, Png = 2 };
+}
+namespace SyncFlag {
+// Delete: also remove what the source does not have. Confirmed: the user agreed to a first
+// pass that replaces files.
+enum : quint8 { Delete = 1, Confirmed = 2 };
 }
 
 // Control channel -----------------------------------------------------------
@@ -42,14 +49,47 @@ struct Key { quint16 scan = 0; quint16 vk = 0; bool down = false; bool extended 
 
 // Bulk channel --------------------------------------------------------------
 struct Clipboard { quint8 kind = 0; QByteArray data; };
-struct FileBegin { quint32 id = 0; quint64 size = 0; QString name; };
+// pair: empty for a file the user sent. Otherwise the file belongs to a pass of that sync pair:
+// name is its path relative to the pair's folder and mtime its modified time.
+struct FileBegin { quint32 id = 0; quint64 size = 0; QString name; QString pair; qint64 mtime = 0; };
 struct FileChunk { quint32 id = 0; QByteArray data; };
 struct FileEnd { quint32 id = 0; };
 struct FileCancel { quint32 id = 0; };
 struct FileResult { quint32 id = 0; bool ok = false; };
 
+// Folder sync, also on the bulk channel. A pair links a folder on the master to a folder on
+// one slave; a pass copies what is missing or different from the source to the destination.
+struct SyncEntry { QString path; quint64 size = 0; qint64 mtime = 0; }; // path relative to the folder, mtime in ms
+struct SyncPair
+{
+    QString id;
+    QString name;
+    bool toSlave = true;    // the master's folder is the source
+    bool automatic = false; // sync on connect and when the source changes
+    bool synced = false;    // a pass has completed, so replacing files needs no confirmation
+    QString folder;         // the sender's own folder, empty while not chosen
+
+    bool operator==(const SyncPair &other) const
+    {
+        return id == other.id && name == other.name && toSlave == other.toSlave
+            && automatic == other.automatic && synced == other.synced && folder == other.folder;
+    }
+};
+// Each PC's view of the pairs. The master's decides everything but the slave's folder; from
+// the slave's only the ids and folders are read.
+struct SyncPairs { QList<SyncPair> pairs; };
+struct SyncStart { QString id; quint8 flags = 0; };                           // to the source: run a pass
+struct SyncList { QString id; quint8 flags = 0; QList<SyncEntry> entries; }; // the source's files
+// The destination's answer. held: the pass would replace that many files and waits for the
+// user's confirmation; nothing was changed.
+struct SyncNeed { QString id; bool held = false; quint32 replaces = 0; QStringList paths; };
+struct SyncEnd { QString id; }; // the source sent everything that was needed
+// The destination's result, or from either side with error set when it gives the pass up.
+struct SyncDone { QString id; quint32 copied = 0; quint32 deleted = 0; quint32 failed = 0; QString error; };
+
 using Message = std::variant<Hello, Screen, Ping, Pong, Enter, Leave, MouseButton, MouseWheel, Key,
-                             Clipboard, FileBegin, FileChunk, FileEnd, FileCancel, FileResult>;
+                             Clipboard, FileBegin, FileChunk, FileEnd, FileCancel, FileResult,
+                             SyncPairs, SyncStart, SyncList, SyncNeed, SyncEnd, SyncDone>;
 
 QByteArray encode(const Message &message);
 // nullopt for an unknown type, a short message or trailing bytes.

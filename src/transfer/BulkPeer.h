@@ -14,12 +14,15 @@ class QTcpSocket;
 
 namespace floofy {
 
+class FolderSync;
+
 // One PC on the bulk channel: the clipboard and files exchanged with it. The master opens
 // this connection to each slave (connectTo); a slave is handed the master's (adopt). Lives on
 // the bulk thread, where slow disk and image work cannot delay input.
 //
 // Transfer ids: positive ones are chosen by the caller for files it sends; negative ones are
-// made up here for files that arrive.
+// made up here for files that arrive. The files of a folder sync pass travel the same way but
+// report to sync() instead of the signals below.
 class BulkPeer : public QObject
 {
     Q_OBJECT
@@ -29,6 +32,7 @@ public:
     ~BulkPeer() override;
 
     bool isReady() const { return m_ready; }
+    FolderSync *sync() const { return m_sync; }
 
     void connectTo(const QString &address, quint16 port, const SecretKey &key); // keeps reconnecting
     void adopt(Link *link);
@@ -52,6 +56,8 @@ private:
     {
         int id = 0;
         QString path;
+        QString pair; // set for a file of a sync pass, along with ...
+        QString name; // ... its path relative to the pair's folder
     };
     struct Incoming
     {
@@ -61,6 +67,8 @@ private:
         qint64 size = 0;
         qint64 received = 0;
         quint64 reportedAt = 0;
+        QString pair;     // set for a file of a sync pass, along with ...
+        qint64 mtime = 0; // ... the modified time it gets
     };
 
     void connectNow();
@@ -69,10 +77,12 @@ private:
     void onMessage(const Message &message);
     void linkLost();
     void pump();
+    void finish(int transferId, bool ok, const QString &message);
     void beginIncoming(const FileBegin &begin);
     void failIncoming(quint32 wireId, const QString &reason, bool tellSender);
 
     const int m_id;
+    FolderSync *m_sync;
     bool m_client = false;
     QString m_address;
     quint16 m_port = 0;

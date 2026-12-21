@@ -28,6 +28,10 @@ BulkPeer *BulkHub::addPeer(int peerId)
     connect(peer, &BulkPeer::incomingStarted, this, &BulkHub::incomingStarted);
     connect(peer, &BulkPeer::progress, this, &BulkHub::transferProgress);
     connect(peer, &BulkPeer::finished, this, &BulkHub::transferFinished);
+    connect(peer->sync(), &FolderSync::pairsReceived, this,
+            [this, peerId](const QList<SyncPair> &pairs) { emit syncPairsReceived(peerId, pairs); });
+    connect(peer->sync(), &FolderSync::statusChanged, this, &BulkHub::syncStatusChanged);
+    peer->sync()->setPairs(syncPairsOf(peerId));
     m_peers.insert(peerId, peer);
     return peer;
 }
@@ -118,6 +122,34 @@ void BulkHub::cancelTransfer(int transferId)
     for (BulkPeer *peer : std::as_const(m_peers)) {
         if (peer->cancel(transferId))
             return;
+    }
+}
+
+void BulkHub::setSyncPairs(const QList<SyncPairConfig> &pairs)
+{
+    m_syncPairs = pairs;
+    for (auto it = m_peers.cbegin(); it != m_peers.cend(); ++it)
+        it.value()->sync()->setPairs(syncPairsOf(it.key()));
+}
+
+QList<SyncPair> BulkHub::syncPairsOf(int peerId) const
+{
+    QList<SyncPair> pairs;
+    for (const SyncPairConfig &config : m_syncPairs) {
+        if (config.peerId == peerId)
+            pairs.append(config.pair);
+    }
+    return pairs;
+}
+
+void BulkHub::startSync(const QString &pairId, quint8 flags)
+{
+    for (const SyncPairConfig &config : std::as_const(m_syncPairs)) {
+        if (config.pair.id != pairId)
+            continue;
+        if (BulkPeer *peer = m_peers.value(config.peerId))
+            peer->sync()->start(pairId, flags);
+        return;
     }
 }
 

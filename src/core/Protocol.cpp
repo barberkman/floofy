@@ -10,12 +10,24 @@ namespace floofy {
 
 namespace {
 
+template <class A> void io(A &a, SyncEntry &m);
+template <class A> void io(A &a, SyncPair &m);
+
 // One field list per message serves both directions: `a & field` writes or reads.
 struct Writer
 {
     QDataStream &s;
     template <class T> Writer &operator&(T &v) { s << v; return *this; }
     Writer &operator&(QString &v) { s << v.toUtf8(); return *this; }
+    Writer &operator&(SyncEntry &v) { io(*this, v); return *this; }
+    Writer &operator&(SyncPair &v) { io(*this, v); return *this; }
+    template <class T> Writer &operator&(QList<T> &list)
+    {
+        s << quint32(list.size());
+        for (T &item : list)
+            *this & item;
+        return *this;
+    }
 };
 
 struct Reader
@@ -27,6 +39,21 @@ struct Reader
         QByteArray utf8;
         s >> utf8;
         v = QString::fromUtf8(utf8);
+        return *this;
+    }
+    Reader &operator&(SyncEntry &v) { io(*this, v); return *this; }
+    Reader &operator&(SyncPair &v) { io(*this, v); return *this; }
+    // Stops at the first item that is not there, so a count that lies cannot fill the memory.
+    template <class T> Reader &operator&(QList<T> &list)
+    {
+        quint32 count = 0;
+        s >> count;
+        list.clear();
+        for (quint32 i = 0; i < count && s.status() == QDataStream::Ok; ++i) {
+            T item;
+            *this & item;
+            list.append(item);
+        }
         return *this;
     }
 };
@@ -41,11 +68,19 @@ template <class A> void io(A &a, MouseButton &m) { a & m.button & m.down & m.x &
 template <class A> void io(A &a, MouseWheel &m) { a & m.delta & m.horizontal & m.x & m.y & m.seq; }
 template <class A> void io(A &a, Key &m) { a & m.scan & m.vk & m.down & m.extended; }
 template <class A> void io(A &a, Clipboard &m) { a & m.kind & m.data; }
-template <class A> void io(A &a, FileBegin &m) { a & m.id & m.size & m.name; }
+template <class A> void io(A &a, FileBegin &m) { a & m.id & m.size & m.name & m.pair & m.mtime; }
 template <class A> void io(A &a, FileChunk &m) { a & m.id & m.data; }
 template <class A> void io(A &a, FileEnd &m) { a & m.id; }
 template <class A> void io(A &a, FileCancel &m) { a & m.id; }
 template <class A> void io(A &a, FileResult &m) { a & m.id & m.ok; }
+template <class A> void io(A &a, SyncEntry &m) { a & m.path & m.size & m.mtime; }
+template <class A> void io(A &a, SyncPair &m) { a & m.id & m.name & m.toSlave & m.automatic & m.synced & m.folder; }
+template <class A> void io(A &a, SyncPairs &m) { a & m.pairs; }
+template <class A> void io(A &a, SyncStart &m) { a & m.id & m.flags; }
+template <class A> void io(A &a, SyncList &m) { a & m.id & m.flags & m.entries; }
+template <class A> void io(A &a, SyncNeed &m) { a & m.id & m.held & m.replaces & m.paths; }
+template <class A> void io(A &a, SyncEnd &m) { a & m.id; }
+template <class A> void io(A &a, SyncDone &m) { a & m.id & m.copied & m.deleted & m.failed & m.error; }
 
 void setUp(QDataStream &s)
 {

@@ -12,7 +12,8 @@ T.ApplicationWindow {
 
     readonly property var pages: [
         { title: qsTr("Settings"), icon: "window" },
-        { title: qsTr("Files"), icon: "share" }
+        { title: qsTr("Files"), icon: "share" },
+        { title: qsTr("Sync"), icon: "copy" }
     ]
 
     width: 940
@@ -101,6 +102,7 @@ T.ApplicationWindow {
                 onNotify: (text, tone) => window.showToast(text, tone)
             }
             FilesPage {}
+            SyncPage {}
         }
     }
 

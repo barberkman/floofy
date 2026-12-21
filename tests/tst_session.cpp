@@ -2,9 +2,11 @@
 
 #include "net/MasterHub.h"
 #include "net/SlaveSession.h"
+#include "sync/SyncPlan.h"
 #include "transfer/BulkHub.h"
 
 #include <QCryptographicHash>
+#include <QDirIterator>
 #include <QImage>
 #include <QTemporaryDir>
 
@@ -126,6 +128,97 @@ QString makeFile(const QString &path, int size)
         file.write(content);
     return path;
 }
+
+// The same, anywhere below a folder.
+QString makeFileIn(const QString &folder, const QString &relativePath, int size)
+{
+    const QString path = folder + "/" + relativePath;
+    QDir().mkpath(QFileInfo(path).path());
+    return makeFile(path, size);
+}
+
+qint64 modifiedMs(const QString &path)
+{
+    return QFileInfo(path).lastModified().toMSecsSinceEpoch();
+}
+
+// Files a sync pass left half-written.
+QStringList partFiles(const QString &folder)
+{
+    QStringList found;
+    QDirIterator it(folder, QDir::Files, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        const QString path = it.next();
+        if (path.endsWith(kSyncPartSuffix))
+            found.append(path);
+    }
+    return found;
+}
+
+// Every sync status a hub reported, per pair.
+struct SyncLog
+{
+    QHash<QString, QList<SyncStatus>> statuses;
+
+    explicit SyncLog(BulkHub &bulk)
+    {
+        QObject::connect(&bulk, &BulkHub::syncStatusChanged, &bulk,
+                         [this](const QString &pairId, const SyncStatus &status) { statuses[pairId].append(status); });
+    }
+
+    SyncStatus last(const QString &pairId) const { return statuses.value(pairId).value(statuses.value(pairId).size() - 1); }
+    int count(const QString &pairId, SyncStatus::State state) const
+    {
+        int count = 0;
+        for (const SyncStatus &status : statuses.value(pairId))
+            count += status.state == state;
+        return count;
+    }
+};
+
+// A master that remembers the folders its slaves report, as the app does.
+struct SyncMaster : BulkMaster
+{
+    SyncLog log{ bulk };
+    QHash<QString, QString> slaveFolders;
+
+    SyncMaster()
+    {
+        QObject::connect(&bulk, &BulkHub::syncPairsReceived, &bulk, [this](int, const QList<SyncPair> &pairs) {
+            for (const SyncPair &pair : pairs)
+                slaveFolders[pair.id] = pair.folder;
+        });
+    }
+
+    void setPair(const SyncPair &pair) { bulk.setSyncPairs({ SyncPairConfig{ pair, 1 } }); }
+};
+
+// A slave that takes the pairs the master defines and adds its own folder to each, as the app does.
+struct SyncSlave : BulkSlave
+{
+    SyncLog log{ bulk };
+    QHash<QString, QString> folders; // what this PC's user chose, per pair
+    QList<SyncPair> defined;
+
+    SyncSlave(const SecretKey &key, const QString &receiveFolder)
+        : BulkSlave(key, receiveFolder)
+    {
+        QObject::connect(&bulk, &BulkHub::syncPairsReceived, &bulk, [this](int, const QList<SyncPair> &pairs) {
+            defined = pairs;
+            apply();
+        });
+    }
+
+    void apply()
+    {
+        QList<SyncPairConfig> configs;
+        for (SyncPair pair : std::as_const(defined)) {
+            pair.folder = folders.value(pair.id);
+            configs.append(SyncPairConfig{ pair, BulkHub::kMasterPeer });
+        }
+        bulk.setSyncPairs(configs);
+    }
+};
 
 } // namespace
 
@@ -500,6 +593,247 @@ private slots:
         QTRY_COMPARE(master.finished.count(), 1);
         QCOMPARE(master.finished[0][1].toBool(), false);
         QVERIFY(QDir(slaveFolder.path()).isEmpty());
+    }
+
+    void aSyncPassCopiesWhatIsMissing()
+    {
+        QTemporaryDir masterFolder;
+        QTemporaryDir slaveFolder;
+        QTemporaryDir received;
+        const QString nested = QString::fromUtf8("alt klasör/derin/şubat.bin");
+        const QString notes = makeFileIn(masterFolder.path(), "notes.txt", 1000);
+        const QString big = makeFileIn(masterFolder.path(), nested, 700 * 1024);
+        makeFileIn(slaveFolder.path(), "only-here.txt", 10);
+        // An old file keeps its date on the other PC.
+        const qint64 old = 1577934245678;
+        {
+            QFile file(notes);
+            QVERIFY(file.open(QIODevice::ReadWrite));
+            QVERIFY(file.setFileTime(QDateTime::fromMSecsSinceEpoch(old), QFileDevice::FileModificationTime));
+        }
+
+        SyncSlave slave(m_key, received.path());
+        slave.folders["p1"] = slaveFolder.path();
+        SyncMaster master;
+        master.setPair({ "p1", "Work", true, false, false, masterFolder.path() });
+        QVERIFY(master.attach({ slave.config(1, m_key) }));
+        QTRY_COMPARE(master.slaveFolders.value("p1"), slaveFolder.path());
+        QCOMPARE(slave.defined.size(), 1);
+        QCOMPARE(slave.defined[0].name, QString("Work"));
+        QCOMPARE(slave.defined[0].folder, masterFolder.path());
+
+        master.bulk.startSync("p1", 0);
+        QTRY_COMPARE(master.log.last("p1").state, SyncStatus::Done);
+        QCOMPARE(master.log.last("p1").copied, 2);
+        QCOMPARE(master.log.last("p1").deleted, 0);
+        QCOMPARE(master.log.last("p1").skipped, 0);
+        QCOMPARE(slave.log.last("p1").state, SyncStatus::Done);
+        QCOMPARE(slave.log.last("p1").copied, 2);
+        QCOMPARE(fileDigest(slaveFolder.filePath("notes.txt")), fileDigest(notes));
+        QCOMPARE(fileDigest(slaveFolder.filePath(nested)), fileDigest(big));
+        QCOMPARE(modifiedMs(slaveFolder.filePath("notes.txt")), old);
+        QCOMPARE(modifiedMs(slaveFolder.filePath(nested)), modifiedMs(big));
+        QVERIFY(QFile::exists(slaveFolder.filePath("only-here.txt"))); // what only the destination has stays
+        QVERIFY(partFiles(slaveFolder.path()).isEmpty());
+        // None of it shows up among the transfers of the Files page.
+        QCOMPARE(master.finished.count(), 0);
+        QCOMPARE(slave.incoming.count(), 0);
+        QCOMPARE(slave.finished.count(), 0);
+
+        // The folders match now, so the next pass copies nothing.
+        master.bulk.startSync("p1", 0);
+        QTRY_COMPARE(master.log.count("p1", SyncStatus::Done), 2);
+        QCOMPARE(master.log.last("p1").copied, 0);
+
+        // A new file is the only one sent after that.
+        const QString added = makeFileIn(masterFolder.path(), "sub/added.txt", 300);
+        slave.bulk.startSync("p1", 0); // the button on the destination works too
+        QTRY_COMPARE(master.log.count("p1", SyncStatus::Done), 3);
+        QCOMPARE(master.log.last("p1").copied, 1);
+        QCOMPARE(fileDigest(slaveFolder.filePath("sub/added.txt")), fileDigest(added));
+    }
+
+    void aFirstPassThatWouldReplaceFilesWaitsForConfirmation()
+    {
+        QTemporaryDir masterFolder;
+        QTemporaryDir slaveFolder;
+        QTemporaryDir received;
+        const QString report = makeFileIn(masterFolder.path(), "report.txt", 2000);
+        makeFileIn(slaveFolder.path(), "report.txt", 500);
+
+        SyncSlave slave(m_key, received.path());
+        slave.folders["p1"] = slaveFolder.path();
+        SyncMaster master;
+        SyncPair pair{ "p1", "Work", true, false, false, masterFolder.path() };
+        master.setPair(pair);
+        QVERIFY(master.attach({ slave.config(1, m_key) }));
+        QTRY_COMPARE(master.slaveFolders.value("p1"), slaveFolder.path());
+
+        master.bulk.startSync("p1", 0);
+        QTRY_COMPARE(master.log.last("p1").state, SyncStatus::Held);
+        QCOMPARE(master.log.last("p1").replaces, 1);
+        QCOMPARE(slave.log.last("p1").state, SyncStatus::Held);
+        QCOMPARE(slave.log.last("p1").replaces, 1);
+        QCOMPARE(QFileInfo(slaveFolder.filePath("report.txt")).size(), 500);
+
+        // Either PC can confirm; here the slave does.
+        slave.bulk.startSync("p1", SyncFlag::Confirmed);
+        QTRY_COMPARE(master.log.last("p1").state, SyncStatus::Done);
+        QCOMPARE(master.log.last("p1").copied, 1);
+        QCOMPARE(fileDigest(slaveFolder.filePath("report.txt")), fileDigest(report));
+        QVERIFY(partFiles(slaveFolder.path()).isEmpty());
+
+        // Once a pass has completed, the master marks the pair and changed files are replaced
+        // without asking.
+        pair.synced = true;
+        master.setPair(pair);
+        makeFile(report, 3000);
+        master.bulk.startSync("p1", 0);
+        QTRY_COMPARE(master.log.count("p1", SyncStatus::Done), 2);
+        QCOMPARE(master.log.last("p1").copied, 1);
+        QCOMPARE(fileDigest(slaveFolder.filePath("report.txt")), fileDigest(report));
+    }
+
+    void aPairCanSyncFromTheSlaveAndDeleteOnRequest()
+    {
+        QTemporaryDir masterFolder;
+        QTemporaryDir slaveFolder;
+        QTemporaryDir received;
+        const QString keep = makeFileIn(slaveFolder.path(), "keep.txt", 1234);
+        const QString inner = makeFileIn(slaveFolder.path(), "sub/inner.txt", 99);
+        makeFileIn(masterFolder.path(), "stray.txt", 10);
+        makeFileIn(masterFolder.path(), "old/dir/gone.txt", 10);
+        makeFileIn(masterFolder.path(), "sub/other.txt", 10);
+
+        SyncSlave slave(m_key, received.path());
+        slave.folders["p1"] = slaveFolder.path();
+        SyncMaster master;
+        master.setPair({ "p1", "Work", false, false, false, masterFolder.path() });
+        QVERIFY(master.attach({ slave.config(1, m_key) }));
+        QTRY_COMPARE(master.slaveFolders.value("p1"), slaveFolder.path());
+
+        // The master is the destination here: its Sync button asks the slave to start.
+        master.bulk.startSync("p1", 0);
+        QTRY_COMPARE(master.log.last("p1").state, SyncStatus::Done);
+        QCOMPARE(master.log.last("p1").copied, 2);
+        QCOMPARE(master.log.last("p1").deleted, 0);
+        QTRY_COMPARE(slave.log.last("p1").state, SyncStatus::Done);
+        QCOMPARE(fileDigest(masterFolder.filePath("keep.txt")), fileDigest(keep));
+        QCOMPARE(fileDigest(masterFolder.filePath("sub/inner.txt")), fileDigest(inner));
+        QVERIFY(QFile::exists(masterFolder.filePath("stray.txt")));
+        QVERIFY(QFile::exists(masterFolder.filePath("old/dir/gone.txt")));
+
+        // Sync with delete: what the source does not have goes to the Recycle Bin, along with
+        // the directories that this empties.
+        slave.bulk.startSync("p1", SyncFlag::Delete | SyncFlag::Confirmed);
+        QTRY_COMPARE(slave.log.count("p1", SyncStatus::Done), 2);
+        QCOMPARE(slave.log.last("p1").copied, 0);
+        QCOMPARE(slave.log.last("p1").deleted, 3);
+        QCOMPARE(slave.log.last("p1").skipped, 0);
+        QVERIFY(!QFile::exists(masterFolder.filePath("stray.txt")));
+        QVERIFY(!QFile::exists(masterFolder.filePath("old")));
+        QVERIFY(!QFile::exists(masterFolder.filePath("sub/other.txt")));
+        QVERIFY(QFile::exists(masterFolder.filePath("keep.txt")));
+        QVERIFY(QFile::exists(masterFolder.filePath("sub/inner.txt")));
+    }
+
+    void anAutomaticPairSyncsAsSoonAsItCan()
+    {
+        QTemporaryDir masterFolder;
+        QTemporaryDir slaveFolder;
+        QTemporaryDir received;
+        const QString notes = makeFileIn(masterFolder.path(), "notes.txt", 1000);
+
+        SyncSlave slave(m_key, received.path());
+        slave.folders["p1"] = slaveFolder.path();
+        SyncMaster master;
+        master.setPair({ "p1", "Work", true, true, false, masterFolder.path() });
+        QVERIFY(master.attach({ slave.config(1, m_key) }));
+
+        QTRY_COMPARE(master.log.last("p1").state, SyncStatus::Done);
+        QCOMPARE(master.log.last("p1").copied, 1);
+        QCOMPARE(fileDigest(slaveFolder.filePath("notes.txt")), fileDigest(notes));
+        QCOMPARE(master.log.count("p1", SyncStatus::Done), 1); // once, not on every exchange of the pairs
+    }
+
+    void aPairDoesNotSyncUntilBothFoldersAreChosen()
+    {
+        QTemporaryDir masterFolder;
+        QTemporaryDir slaveFolder;
+        QTemporaryDir received;
+        const QString notes = makeFileIn(masterFolder.path(), "notes.txt", 1000);
+
+        SyncSlave slave(m_key, received.path());
+        SyncMaster master;
+        master.setPair({ "p1", "Work", true, true, false, masterFolder.path() });
+        QVERIFY(master.attach({ slave.config(1, m_key) }));
+        QTRY_VERIFY(master.slaveFolders.contains("p1"));
+        QVERIFY(master.slaveFolders.value("p1").isEmpty());
+
+        master.bulk.startSync("p1", 0);
+        slave.bulk.startSync("p1", 0);
+        QTest::qWait(200);
+        QVERIFY(master.log.statuses.isEmpty());
+        QVERIFY(slave.log.statuses.isEmpty());
+
+        // The slave's user picks the folder; the pair is automatic, so that starts it.
+        slave.folders["p1"] = slaveFolder.path();
+        slave.apply();
+        QTRY_COMPARE(master.log.last("p1").state, SyncStatus::Done);
+        QCOMPARE(fileDigest(slaveFolder.filePath("notes.txt")), fileDigest(notes));
+    }
+
+    void aFolderThatIsGoneFailsThePass()
+    {
+        QTemporaryDir masterFolder;
+        QTemporaryDir slaveFolder;
+        QTemporaryDir received;
+        makeFileIn(slaveFolder.path(), "precious.txt", 10);
+
+        SyncSlave slave(m_key, received.path());
+        slave.folders["p1"] = slaveFolder.path();
+        SyncMaster master;
+        master.setPair({ "p1", "Work", true, false, false, masterFolder.filePath("unplugged") });
+        QVERIFY(master.attach({ slave.config(1, m_key) }));
+        QTRY_COMPARE(master.slaveFolders.value("p1"), slaveFolder.path());
+
+        // Not an empty source: with Delete that would empty the destination.
+        master.bulk.startSync("p1", SyncFlag::Delete | SyncFlag::Confirmed);
+        QTRY_COMPARE(master.log.last("p1").state, SyncStatus::Failed);
+        QTRY_COMPARE(slave.log.last("p1").state, SyncStatus::Failed);
+        QVERIFY(!slave.log.last("p1").error.isEmpty());
+        QVERIFY(QFile::exists(slaveFolder.filePath("precious.txt")));
+    }
+
+    void losingTheConnectionFailsTheSyncPass()
+    {
+        QTemporaryDir masterFolder;
+        QTemporaryDir slaveFolder;
+        QTemporaryDir received;
+        makeFileIn(masterFolder.path(), "big.bin", 48 * 1024 * 1024);
+
+        SyncSlave slave(m_key, received.path());
+        slave.folders["p1"] = slaveFolder.path();
+        SyncMaster master;
+        master.setPair({ "p1", "Work", true, false, false, masterFolder.path() });
+        QVERIFY(master.attach({ slave.config(1, m_key) }));
+        QTRY_COMPARE(master.slaveFolders.value("p1"), slaveFolder.path());
+
+        // The master drops the connection as soon as the file has started to arrive.
+        QTimer watch;
+        QObject::connect(&watch, &QTimer::timeout, &watch, [&] {
+            if (!partFiles(slaveFolder.path()).isEmpty()) {
+                watch.stop();
+                master.bulk.disconnectPeer(1);
+            }
+        });
+        watch.start(0);
+        master.bulk.startSync("p1", 0);
+
+        QTRY_COMPARE(slave.log.last("p1").state, SyncStatus::Failed);
+        QCOMPARE(master.log.last("p1").state, SyncStatus::Failed);
+        QVERIFY(partFiles(slaveFolder.path()).isEmpty());
+        QVERIFY(!QFile::exists(slaveFolder.filePath("big.bin")));
     }
 };
 

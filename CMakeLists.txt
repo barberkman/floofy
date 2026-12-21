@@ -40,6 +40,8 @@ qt_add_library(floofy_core STATIC
     src/net/MasterSession.h src/net/MasterSession.cpp
     src/net/MasterHub.h src/net/MasterHub.cpp
     src/net/SlaveSession.h src/net/SlaveSession.cpp
+    src/sync/SyncPlan.h src/sync/SyncPlan.cpp
+    src/sync/FolderSync.h src/sync/FolderSync.cpp
     src/transfer/BulkPeer.h src/transfer/BulkPeer.cpp
     src/transfer/BulkHub.h src/transfer/BulkHub.cpp
 )
@@ -60,6 +62,8 @@ set(app_qml_files
     qml/Main.qml
     qml/SettingsPage.qml
     qml/FilesPage.qml
+    qml/SyncPage.qml
+    qml/SyncDialog.qml
     qml/RoleDialog.qml
     qml/SlaveDialog.qml
     qml/MonitorLayout.qml
@@ -79,6 +83,7 @@ qt_add_qml_module(Floofy
         src/app/AppController.h src/app/AppController.cpp
         src/app/ClipboardSync.h src/app/ClipboardSync.cpp
         src/app/SlaveListModel.h src/app/SlaveListModel.cpp
+        src/app/SyncListModel.h src/app/SyncListModel.cpp
         src/app/TransferModel.h src/app/TransferModel.cpp
         src/app/Tray.h src/app/Tray.cpp
 )
@@ -86,6 +91,7 @@ qt_add_qml_module(Floofy
 # The only Windows-specific code: hooks, injected input and monitor geometry.
 target_sources(Floofy PRIVATE
     src/platform/win/Activation.h src/platform/win/Activation.cpp
+    src/platform/win/FolderWatcher.h src/platform/win/FolderWatcher.cpp
     src/platform/win/InputCapture.h src/platform/win/InputCapture.cpp
     src/platform/win/InputInjector.h src/platform/win/InputInjector.cpp
     src/platform/win/Screens.h src/platform/win/Screens.cpp
@@ -176,6 +182,7 @@ foreach(test_name
         tst_outqueue
         tst_layout
         tst_switchlogic
+        tst_syncplan
         tst_session)
     qt_add_executable(${test_name} tests/${test_name}.cpp)
     target_link_libraries(${test_name} PRIVATE floofy_core Qt6::Test)

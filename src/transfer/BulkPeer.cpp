@@ -1,12 +1,17 @@
 #include "BulkPeer.h"
 
 #include "core/Clock.h"
+#include "sync/FolderSync.h"
+#include "sync/SyncPlan.h"
 
+#include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
 #include <QScopedValueRollback>
 #include <QSysInfo>
 #include <QTcpSocket>
+
+#include <filesystem>
 
 namespace floofy {
 
@@ -48,11 +53,22 @@ QString freePath(const QString &folder, const QString &name)
 BulkPeer::BulkPeer(int id, QObject *parent)
     : QObject(parent)
     , m_id(id)
+    , m_sync(new FolderSync(this))
 {
     m_attemptTimer.setSingleShot(true);
     m_retryTimer.setSingleShot(true);
     connect(&m_attemptTimer, &QTimer::timeout, this, &BulkPeer::linkLost); // a hanging attempt failed
     connect(&m_retryTimer, &QTimer::timeout, this, &BulkPeer::connectNow);
+
+    connect(m_sync, &FolderSync::send, this, [this](const Message &message) {
+        if (m_ready)
+            m_link->send(message);
+    });
+    connect(m_sync, &FolderSync::sendFile, this,
+            [this](int transferId, const QString &path, const QString &pairId, const QString &relativePath) {
+        m_queue.append(Outgoing{ transferId, path, pairId, relativePath });
+        pump();
+    });
 }
 
 BulkPeer::~BulkPeer()
@@ -64,6 +80,7 @@ BulkPeer::~BulkPeer()
 void BulkPeer::connectTo(const QString &address, quint16 port, const SecretKey &key)
 {
     m_client = true;
+    m_sync->setMaster(true);
     m_address = address;
     m_port = port;
     m_key = key;
@@ -132,16 +149,17 @@ void BulkPeer::linkLost()
         m_link = nullptr;
     }
 
+    m_sync->setConnected(false); // its passes fail as a whole, before their files do one by one
     const QString reason = tr("Connection lost");
     if (m_sending) {
         m_sending.reset();
-        emit finished(m_sendingId, false, reason);
+        finish(m_sendingId, false, reason);
     }
     for (const Outgoing &waiting : std::as_const(m_queue))
-        emit finished(waiting.id, false, reason);
+        finish(waiting.id, false, reason);
     m_queue.clear();
     for (auto it = m_awaitingResult.cbegin(); it != m_awaitingResult.cend(); ++it)
-        emit finished(it.key(), false, reason);
+        finish(it.key(), false, reason);
     m_awaitingResult.clear();
     const QList<quint32> incoming = m_incoming.keys();
     for (quint32 wireId : incoming)
@@ -161,6 +179,7 @@ void BulkPeer::onMessage(const Message &message)
         m_ready = true;
         m_attemptTimer.stop();
         emit readyChanged(m_id, true);
+        m_sync->setConnected(true);
         pump();
         return;
     }
@@ -179,7 +198,7 @@ void BulkPeer::onMessage(const Message &message)
             return failIncoming(chunk->id, tr("Could not write the file"), true);
         it->received += chunk->data.size();
         const quint64 now = nowUs();
-        if (now - it->reportedAt >= kReportIntervalUs) {
+        if (it->pair.isEmpty() && now - it->reportedAt >= kReportIntervalUs) {
             it->reportedAt = now;
             emit progress(it->localId, it->received, it->size);
         }
@@ -189,6 +208,21 @@ void BulkPeer::onMessage(const Message &message)
             return;
         if (it->received != it->size)
             return failIncoming(end->id, tr("The file arrived incomplete"), true);
+        if (!it->pair.isEmpty()) {
+            // A file of a sync pass takes the source's modified time, so the next pass finds
+            // the two alike, and it replaces the file that was there.
+            it->file->flush();
+            it->file->setFileTime(QDateTime::fromMSecsSinceEpoch(it->mtime), QFileDevice::FileModificationTime);
+            it->file->close();
+            std::error_code error;
+            std::filesystem::rename(it->file->filesystemFileName(), QFileInfo(it->finalPath).filesystemFilePath(), error);
+            if (error)
+                return failIncoming(end->id, QString(), true);
+            const Incoming done = m_incoming.take(end->id);
+            m_link->send(FileResult{ end->id, true });
+            m_sync->fileReceived(done.pair, true);
+            return;
+        }
         it->file->close();
         if (!it->file->rename(it->finalPath))
             return failIncoming(end->id, tr("Could not save the file"), true);
@@ -202,13 +236,25 @@ void BulkPeer::onMessage(const Message &message)
         // The receiver's verdict on a file we sent, or its request to stop sending one.
         const int id = int(result->id);
         if (m_awaitingResult.remove(id)) {
-            emit finished(id, result->ok, result->ok ? QString() : tr("The other PC could not save the file"));
+            finish(id, result->ok, result->ok ? QString() : tr("The other PC could not save the file"));
         } else if (m_sending && m_sendingId == id) {
             m_sending.reset();
-            emit finished(id, false, tr("Cancelled on the other PC"));
+            finish(id, false, tr("Cancelled on the other PC"));
             pump();
         }
+    } else {
+        m_sync->onMessage(message);
     }
+}
+
+// A file this PC was sending is done with. The files of a sync pass report to the sync, the
+// user's own to the Files page.
+void BulkPeer::finish(int transferId, bool ok, const QString &message)
+{
+    if (transferId >= FolderSync::kFirstFileId)
+        m_sync->fileSent(transferId, ok);
+    else
+        emit finished(transferId, ok, message);
 }
 
 void BulkPeer::sendClipboard(quint8 kind, const QByteArray &data)
@@ -245,15 +291,22 @@ void BulkPeer::pump()
             const Outgoing next = m_queue.takeFirst();
             auto file = std::make_unique<QFile>(next.path);
             if (!file->open(QIODevice::ReadOnly)) {
-                emit finished(next.id, false, tr("Could not open the file"));
+                finish(next.id, false, tr("Could not open the file"));
                 continue;
             }
             m_sending = std::move(file);
             m_sendingId = next.id;
             m_sent = 0;
-            m_link->send(FileBegin{ quint32(next.id), quint64(m_sending->size()), QFileInfo(next.path).fileName() });
+            FileBegin begin{ quint32(next.id), quint64(m_sending->size()), QFileInfo(next.path).fileName() };
+            if (!next.pair.isEmpty()) {
+                begin.name = next.name;
+                begin.pair = next.pair;
+                begin.mtime = m_sending->fileTime(QFileDevice::FileModificationTime).toMSecsSinceEpoch();
+            }
+            m_link->send(begin);
         }
 
+        const bool ownTransfer = m_sendingId < FolderSync::kFirstFileId; // shown on the Files page
         const qint64 size = m_sending->size();
         const QByteArray chunk = m_sending->read(kChunkSize);
         if (chunk.isEmpty()) {
@@ -262,17 +315,18 @@ void BulkPeer::pump()
             if (complete) {
                 m_link->send(FileEnd{ quint32(m_sendingId) });
                 m_awaitingResult.insert(m_sendingId, size);
-                emit progress(m_sendingId, size, size);
+                if (ownTransfer)
+                    emit progress(m_sendingId, size, size);
             } else {
                 m_link->send(FileCancel{ quint32(m_sendingId) });
-                emit finished(m_sendingId, false, tr("Could not read the file"));
+                finish(m_sendingId, false, tr("Could not read the file"));
             }
             continue;
         }
         m_link->send(FileChunk{ quint32(m_sendingId), chunk });
         m_sent += chunk.size();
         const quint64 now = nowUs();
-        if (now - m_sendReportedAt >= kReportIntervalUs) {
+        if (ownTransfer && now - m_sendReportedAt >= kReportIntervalUs) {
             m_sendReportedAt = now;
             emit progress(m_sendingId, m_sent, size);
         }
@@ -311,8 +365,25 @@ void BulkPeer::beginIncoming(const FileBegin &begin)
     if (m_incoming.contains(begin.id))
         return;
     Incoming incoming;
-    incoming.localId = s_nextIncomingId--;
     incoming.size = qint64(begin.size);
+    if (!begin.pair.isEmpty()) {
+        // A file of a sync pass goes where the pass wants it; a file no pass asked for is refused.
+        incoming.pair = begin.pair;
+        incoming.mtime = begin.mtime;
+        incoming.finalPath = m_sync->acceptFile(begin.pair, begin.name);
+        if (incoming.finalPath.isEmpty()) {
+            m_link->send(FileResult{ begin.id, false });
+            return;
+        }
+        QDir().mkpath(QFileInfo(incoming.finalPath).path());
+        incoming.file = std::make_shared<QFile>(incoming.finalPath + kSyncPartSuffix);
+        const bool opened = incoming.file->open(QIODevice::WriteOnly);
+        m_incoming.insert(begin.id, incoming);
+        if (!opened)
+            failIncoming(begin.id, QString(), true);
+        return;
+    }
+    incoming.localId = s_nextIncomingId--;
     const QString name = safeName(begin.name);
     QDir().mkpath(m_receiveFolder);
     incoming.finalPath = freePath(m_receiveFolder, name);
@@ -336,7 +407,10 @@ void BulkPeer::failIncoming(quint32 wireId, const QString &reason, bool tellSend
     failed.file->remove();
     if (tellSender && m_ready)
         m_link->send(FileResult{ wireId, false });
-    emit finished(failed.localId, false, reason);
+    if (failed.pair.isEmpty())
+        emit finished(failed.localId, false, reason);
+    else
+        m_sync->fileReceived(failed.pair, false);
 }
 
 } // namespace floofy

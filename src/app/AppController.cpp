@@ -2,9 +2,11 @@
 
 #include "net/MasterHub.h"
 #include "net/SlaveSession.h"
+#include "platform/win/FolderWatcher.h"
 #include "platform/win/InputCapture.h"
 #include "platform/win/InputInjector.h"
 #include "platform/win/Screens.h"
+#include "sync/SyncPlan.h"
 #include "transfer/BulkHub.h"
 
 #include <QDesktopServices>
@@ -18,6 +20,7 @@
 #include <QScreen>
 #include <QStandardPaths>
 #include <QUrl>
+#include <QUuid>
 
 using namespace floofy;
 
@@ -98,6 +101,26 @@ AppController::AppController(const QString &dataDir, const QString &profile, QOb
         else
             m_fileTargets.remove(peerId);
         emit fileTargetsChanged();
+        // A slave knows its sync pairs only while the master that defines them is connected.
+        if (!ready && m_role == Slave) {
+            m_syncPairs.reset({});
+            applySync();
+        }
+        refreshSyncPeers();
+    });
+    connect(m_bulk, &BulkHub::syncPairsReceived, this, &AppController::onSyncPairs);
+    connect(m_bulk, &BulkHub::syncStatusChanged, this, [this](const QString &id, const SyncStatus &status) {
+        m_syncPairs.setStatus(id, status);
+        // The first pass that completes settles which way the pair goes: from then on changed
+        // files are replaced without asking.
+        const SyncPairEntry *entry = m_syncPairs.find(id);
+        if (m_role == Master && entry && status.state == SyncStatus::Done && !entry->synced) {
+            SyncPairEntry synced = *entry;
+            synced.synced = true;
+            m_syncPairs.update(synced);
+            m_syncPairs.save(m_settings);
+            applySync();
+        }
     });
     connect(m_bulk, &BulkHub::incomingStarted, this, [this](int id, int peerId, const QString &name, qint64 size) {
         m_transfers.add(id, name, true, peerName(peerId), size);
@@ -265,6 +288,16 @@ void AppController::applyRole()
         m_addressTimer.start();
         applySlave();
     }
+
+    // The master's sync pairs are its own; a slave's arrive once the master connects.
+    m_syncPairs.setMaster(m_role == Master);
+    if (m_role == Master)
+        m_syncPairs.load(m_settings);
+    else
+        m_syncPairs.reset({});
+    refreshSyncPeers();
+    applySync();
+
     updateSlaveStatus();
     updateSummary();
 }
@@ -329,6 +362,7 @@ int AppController::saveSlave(int id, const QString &name, const QString &address
         m_slaves.update(entry);
     }
     m_slaves.save(m_settings);
+    refreshSyncPeers(); // its name may have changed
     applyLayout();
     applyMaster();
     return entry.id;
@@ -338,6 +372,9 @@ void AppController::removeSlave(int id)
 {
     m_slaves.remove(id);
     m_slaves.save(m_settings);
+    m_syncPairs.removePeer(id);
+    m_syncPairs.save(m_settings);
+    applySync();
     normalizeLayout();
     applyLayout();
     applyMaster();
@@ -621,4 +658,176 @@ void AppController::openReceiveFolder()
 {
     QDir().mkpath(m_receiveFolder);
     QDesktopServices::openUrl(QUrl::fromLocalFile(m_receiveFolder));
+}
+
+QString AppController::pickFolder(const QString &current)
+{
+    return QDir::toNativeSeparators(QFileDialog::getExistingDirectory(nullptr, tr("Folder to sync"), current));
+}
+
+// A folder can belong to one pair only: two pairs over the same files would undo each other.
+QString AppController::syncFolderConflict(const QString &id, const QString &folder) const
+{
+    for (const SyncPairEntry &entry : m_syncPairs.entries()) {
+        if (entry.id != id && !entry.folder.isEmpty() && foldersOverlap(entry.folder, QDir::fromNativeSeparators(folder)))
+            return tr("%1 already syncs this folder, or one inside or around it.").arg(entry.name);
+    }
+    return QString();
+}
+
+void AppController::saveSyncPair(const QString &id, const QString &name, int slaveId, bool toSlave,
+                                 bool automatic, const QString &shownFolder)
+{
+    const QString folder = QDir::fromNativeSeparators(shownFolder);
+    if (folder.isEmpty() || !syncFolderConflict(id, folder).isEmpty())
+        return;
+
+    SyncPairEntry entry;
+    if (const SyncPairEntry *existing = m_syncPairs.find(id))
+        entry = *existing;
+    // Another slave, direction or folder: the first pass asks again before it replaces files.
+    if (entry.peerId != slaveId) {
+        entry.remoteFolder.clear();
+        entry.status = SyncStatus();
+        entry.synced = false;
+    }
+    if (entry.toSlave != toSlave || entry.folder != folder)
+        entry.synced = false;
+    entry.name = name.trimmed();
+    entry.peerId = slaveId;
+    entry.toSlave = toSlave;
+    entry.automatic = automatic;
+    entry.folder = folder;
+    if (entry.id.isEmpty()) {
+        entry.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        m_syncPairs.add(entry);
+    } else {
+        m_syncPairs.update(entry);
+    }
+    m_syncPairs.save(m_settings);
+    refreshSyncPeers();
+    applySync();
+}
+
+void AppController::removeSyncPair(const QString &id)
+{
+    m_syncPairs.remove(id);
+    m_syncPairs.save(m_settings);
+    applySync();
+}
+
+QVariantMap AppController::syncPairDetails(const QString &id) const
+{
+    const SyncPairEntry *entry = m_syncPairs.find(id);
+    if (!entry)
+        return {};
+    return { { "name", entry->name }, { "slaveId", entry->peerId }, { "toSlave", entry->toSlave },
+             { "automatic", entry->automatic }, { "folder", QDir::toNativeSeparators(entry->folder) } };
+}
+
+void AppController::chooseSyncFolder(const QString &id)
+{
+    const SyncPairEntry *current = m_syncPairs.find(id);
+    if (!current)
+        return;
+    const QString folder = QDir::fromNativeSeparators(pickFolder(current->folder));
+    // The picker ran its own event loop; the master may have gone or changed the pair meanwhile.
+    const SyncPairEntry *existing = m_syncPairs.find(id);
+    if (folder.isEmpty() || !existing || folder == existing->folder)
+        return;
+    const QString conflict = syncFolderConflict(id, folder);
+    if (!conflict.isEmpty()) {
+        emit notify(conflict, "danger");
+        return;
+    }
+    SyncPairEntry entry = *existing;
+    entry.folder = folder;
+    m_syncPairs.update(entry);
+    m_settings.setValue("syncFolders/" + id, folder);
+    applySync();
+}
+
+void AppController::syncNow(const QString &id, bool withDelete, bool confirmed)
+{
+    const quint8 flags = quint8((withDelete ? SyncFlag::Delete : 0) | (confirmed ? SyncFlag::Confirmed : 0));
+    QMetaObject::invokeMethod(m_bulk, [bulk = m_bulk, id, flags] { bulk->startSync(id, flags); });
+}
+
+// The other PC's view of the pairs arrived. A slave takes the master's definitions and adds
+// its own folders; the master notes the folder its slave chose for each.
+void AppController::onSyncPairs(int peerId, const QList<SyncPair> &pairs)
+{
+    if (m_role == Slave) {
+        QList<SyncPairEntry> entries;
+        for (const SyncPair &pair : pairs) {
+            SyncPairEntry entry;
+            entry.id = pair.id;
+            entry.name = pair.name;
+            entry.peerId = BulkHub::kMasterPeer;
+            entry.toSlave = pair.toSlave;
+            entry.automatic = pair.automatic;
+            entry.synced = pair.synced;
+            entry.folder = m_settings.value("syncFolders/" + pair.id).toString();
+            entry.remoteFolder = pair.folder;
+            entries.append(entry);
+        }
+        m_syncPairs.reset(entries);
+    } else {
+        bool changed = false;
+        for (const SyncPair &pair : pairs) {
+            const SyncPairEntry *existing = m_syncPairs.find(pair.id);
+            if (!existing || existing->peerId != peerId || existing->remoteFolder == pair.folder)
+                continue;
+            SyncPairEntry entry = *existing;
+            entry.remoteFolder = pair.folder;
+            entry.synced = false; // another folder: the first pass asks before it replaces files
+            m_syncPairs.update(entry);
+            changed = true;
+        }
+        if (!changed)
+            return;
+        m_syncPairs.save(m_settings);
+    }
+    refreshSyncPeers();
+    applySync();
+}
+
+// Hands the pairs to the bulk thread and watches the folders that sync by themselves.
+void AppController::applySync()
+{
+    QList<SyncPairConfig> configs;
+    QHash<QString, QString> watched; // pair id -> this PC's folder
+    for (const SyncPairEntry &entry : m_syncPairs.entries()) {
+        configs.append({ SyncPair{ entry.id, entry.name, entry.toSlave, entry.automatic, entry.synced, entry.folder },
+                         entry.peerId });
+        const bool source = entry.toSlave == (m_role == Master);
+        if (entry.automatic && source && !entry.folder.isEmpty())
+            watched.insert(entry.id, entry.folder);
+    }
+    QMetaObject::invokeMethod(m_bulk, [bulk = m_bulk, configs] { bulk->setSyncPairs(configs); });
+
+    for (auto it = m_watchers.begin(); it != m_watchers.end();) {
+        if (watched.value(it.key()) == it.value()->folder()) {
+            watched.remove(it.key()); // already watched
+            ++it;
+        } else {
+            delete it.value();
+            it = m_watchers.erase(it);
+        }
+    }
+    for (auto it = watched.cbegin(); it != watched.cend(); ++it) {
+        auto *watcher = new FolderWatcher(it.value(), this);
+        connect(watcher, &FolderWatcher::changed, this, [this, id = it.key()] { syncNow(id, false, false); });
+        m_watchers.insert(it.key(), watcher);
+    }
+}
+
+// The Sync page shows the PC on the other end of each pair by name, and whether it is reachable.
+void AppController::refreshSyncPeers()
+{
+    QSet<int> peers;
+    for (const SyncPairEntry &entry : m_syncPairs.entries())
+        peers.insert(entry.peerId);
+    for (int peerId : std::as_const(peers))
+        m_syncPairs.setPeer(peerId, peerName(peerId), m_fileTargets.contains(peerId));
 }

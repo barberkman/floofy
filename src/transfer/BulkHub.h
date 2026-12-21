@@ -1,14 +1,15 @@
 #pragma once
 
 #include "BulkPeer.h"
+#include "sync/FolderSync.h"
 
 #include <QImage>
 
 namespace floofy {
 
 // Everything on the bulk thread: one BulkPeer per connected PC, the clipboard shared between
-// all of them, and file transfers. On the master the peers are its slaves (by slave id); on a
-// slave the only peer is the master (id 0). Called through queued connections.
+// all of them, file transfers and folder sync. On the master the peers are its slaves (by
+// slave id); on a slave the only peer is the master (id 0). Called through queued connections.
 class BulkHub : public QObject
 {
     Q_OBJECT
@@ -34,7 +35,16 @@ public slots:
     void sendFile(int transferId, int peerId, const QString &path);
     void cancelTransfer(int transferId);
 
+    // Every sync pair this PC takes part in, each with this PC's own folder.
+    void setSyncPairs(const QList<floofy::SyncPairConfig> &pairs);
+    // Runs a pass of that pair now; flags are SyncFlag values. Nothing happens while the pair
+    // cannot sync (not connected, or a folder is not chosen yet).
+    void startSync(const QString &pairId, quint8 flags);
+
 signals:
+    // That PC's view of the sync pairs: the definitions on a slave, the slave's folders on the master.
+    void syncPairsReceived(int peerId, const QList<floofy::SyncPair> &pairs);
+    void syncStatusChanged(const QString &pairId, const floofy::SyncStatus &status);
     void peerReadyChanged(int peerId, bool ready);
     // Another PC's clipboard arrived. image is set for pictures, text for text.
     void clipboardReceived(const QString &text, const QImage &image);
@@ -46,9 +56,11 @@ private:
     BulkPeer *addPeer(int peerId);
     void broadcast(quint8 kind, const QByteArray &data, int exceptPeer);
     void onClipboard(int peerId, quint8 kind, const QByteArray &data);
+    QList<SyncPair> syncPairsOf(int peerId) const;
 
     QHash<int, BulkPeer *> m_peers;
     QString m_receiveFolder;
+    QList<SyncPairConfig> m_syncPairs;
     // The last clipboard content sent or received, so the same content is not sent twice.
     quint8 m_lastKind = 0;
     QByteArray m_lastDigest;
