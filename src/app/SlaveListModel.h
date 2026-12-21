@@ -1,0 +1,76 @@
+#pragma once
+
+#include "net/Types.h"
+
+#include <QAbstractListModel>
+#include <QPoint>
+#include <QSettings>
+#include <QtQml/qqmlregistration.h>
+
+// A slave as the master knows it: what the user typed, where it sits in the layout, and how
+// its connection is doing.
+struct SlaveEntry
+{
+    int id = 0;
+    QString name;
+    QString address;
+    quint16 port = floofy::kDefaultPort;
+    QString key; // the passphrase as typed
+    QPoint position;            // top-left of its screen in the layout
+    QSize screen{ 1920, 1080 }; // its screen size as last reported
+    floofy::SlaveStatus status;
+};
+
+// The master's list of slaves, for the Settings page.
+class SlaveListModel : public QAbstractListModel
+{
+    Q_OBJECT
+    QML_ELEMENT
+    QML_UNCREATABLE("Provided by App.slaves")
+    Q_PROPERTY(int count READ count NOTIFY countChanged)
+    Q_PROPERTY(int connectedCount READ connectedCount NOTIFY connectedCountChanged)
+
+public:
+    enum Roles {
+        SlaveIdRole = Qt::UserRole + 1,
+        NameRole,
+        AddressRole,    // "192.168.1.20:47600"
+        ConnectedRole,
+        StatusTextRole, // "Connected", "Wrong key", ...
+        StatusToneRole, // a BBadge tone
+        DetailRole,     // latency figures while connected
+        ScreenXRole,    // where its screen sits in the layout
+        ScreenYRole,
+        ScreenWidthRole,
+        ScreenHeightRole,
+    };
+
+    using QAbstractListModel::QAbstractListModel;
+
+    int rowCount(const QModelIndex &parent = QModelIndex()) const override;
+    QVariant data(const QModelIndex &index, int role) const override;
+    QHash<int, QByteArray> roleNames() const override;
+
+    int count() const { return int(m_entries.size()); }
+    int connectedCount() const;
+    const QList<SlaveEntry> &entries() const { return m_entries; }
+    const SlaveEntry *find(int id) const;
+
+    void load(QSettings &settings);
+    void save(QSettings &settings) const;
+
+    int add(SlaveEntry entry); // assigns and returns the id
+    void update(const SlaveEntry &entry);
+    void remove(int id);
+    void setStatus(int id, const floofy::SlaveStatus &status);
+
+signals:
+    void countChanged();
+    void connectedCountChanged();
+
+private:
+    int rowOf(int id) const;
+
+    QList<SlaveEntry> m_entries;
+    int m_nextId = 1;
+};

@@ -1,0 +1,13 @@
+# Build output, including the libsodium that vcpkg builds into build/vcpkg_installed
+build/
+
+# Output of publish.cmd
+publish/
+
+# Per-user files from Visual Studio, Qt Creator and CMake
+.vs/
+CMakeLists.txt.user*
+CMakeUserPresets.json
+
+# Output of patch.bat
+*.patch

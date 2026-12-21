@@ -1,0 +1,194 @@
+#pragma once
+
+#include "ClipboardSync.h"
+#include "SlaveListModel.h"
+#include "TransferModel.h"
+#include "core/OutQueue.h"
+#include "core/SecureChannel.h"
+
+#include <QHash>
+#include <QObject>
+#include <QRect>
+#include <QSet>
+#include <QSettings>
+#include <QStringList>
+#include <QThread>
+#include <QTimer>
+#include <QVariantList>
+#include <QVariantMap>
+#include <QtQml/qqmlregistration.h>
+
+class QQmlEngine;
+class QJSEngine;
+
+namespace floofy {
+class BulkHub;
+class MasterHub;
+class SlaveSession;
+}
+class InputCapture;
+class InputInjector;
+
+// The one object QML talks to (singleton "App"): role, settings and live status. It owns the
+// network thread and whatever runs there for the current role.
+class AppController : public QObject
+{
+    Q_OBJECT
+    QML_NAMED_ELEMENT(App)
+    QML_SINGLETON
+
+    Q_PROPERTY(Role role READ role WRITE setRole NOTIFY roleChanged)
+    Q_PROPERTY(QString receiveFolder READ receiveFolder NOTIFY receiveFolderChanged)
+
+    // Files: the transfers, and the PCs a file can be sent to right now as {id, name}.
+    Q_PROPERTY(TransferModel *transfers READ transfers CONSTANT)
+    Q_PROPERTY(QVariantList fileTargets READ fileTargets NOTIFY fileTargetsChanged)
+    // Files picked but not sent yet, as {name, size}. Nothing leaves this PC before Upload.
+    Q_PROPERTY(QVariantList pendingFiles READ pendingFiles NOTIFY pendingFilesChanged)
+
+    // Master
+    Q_PROPERTY(SlaveListModel *slaves READ slaves CONSTANT)
+    Q_PROPERTY(bool sharing READ sharing WRITE setSharing NOTIFY sharingChanged)
+    Q_PROPERTY(bool testing READ testing NOTIFY testingChanged)
+    // The layout view: this PC's monitors as {x, y, width, height}; the slaves' screens come
+    // from the slaves model; layoutBounds is the rectangle around all of them.
+    Q_PROPERTY(QVariantList monitors READ monitors NOTIFY layoutChanged)
+    Q_PROPERTY(QRectF layoutBounds READ layoutBoundsF NOTIFY layoutChanged)
+    Q_PROPERTY(int activeSlave READ activeSlave NOTIFY activeSlaveChanged) // 0: this PC has control
+
+    // Slave
+    Q_PROPERTY(int listenPort READ listenPort WRITE setListenPort NOTIFY slaveSettingsChanged)
+    Q_PROPERTY(QString slaveKey READ slaveKey WRITE setSlaveKey NOTIFY slaveSettingsChanged)
+    Q_PROPERTY(QStringList localAddresses READ localAddresses NOTIFY localAddressesChanged)
+    Q_PROPERTY(QString slaveStatus READ slaveStatus NOTIFY slaveStatusChanged)
+    Q_PROPERTY(QString slaveStatusTone READ slaveStatusTone NOTIFY slaveStatusChanged)
+
+public:
+    enum Role { Unset, Master, Slave };
+    Q_ENUM(Role)
+
+    // dataDir holds settings.ini; profile is the --profile name ("" for the default one).
+    AppController(const QString &dataDir, const QString &profile, QObject *parent = nullptr);
+    ~AppController() override;
+
+    // QML takes the instance made in main() instead of constructing its own.
+    static AppController *create(QQmlEngine *, QJSEngine *);
+
+    Role role() const { return m_role; }
+    void setRole(Role role);
+
+    QString receiveFolder() const { return m_receiveFolder; }
+    Q_INVOKABLE void chooseReceiveFolder();
+    Q_INVOKABLE void openReceiveFolder();
+
+    TransferModel *transfers() { return &m_transfers; }
+    QVariantList fileTargets() const;
+    QVariantList pendingFiles() const;
+    // Opens the file picker and adds what is chosen to the pending files.
+    Q_INVOKABLE void selectFiles();
+    Q_INVOKABLE void clearPendingFiles();
+    // Sends the pending files to that PC (a slave's id, or 0 for the master).
+    Q_INVOKABLE void uploadPendingFiles(int peerId);
+    Q_INVOKABLE void cancelTransfer(int transferId);
+
+    SlaveListModel *slaves() { return &m_slaves; }
+    bool sharing() const { return m_sharing; }
+    void setSharing(bool sharing);
+    bool testing() const { return m_testing; }
+
+    // id 0 adds a slave; otherwise the slave with that id is changed. Returns the id.
+    Q_INVOKABLE int saveSlave(int id, const QString &name, const QString &address, int port, const QString &key);
+    Q_INVOKABLE void removeSlave(int id);
+    Q_INVOKABLE QVariantMap slaveDetails(int id) const; // name, address, port, key
+    // One connection attempt; the outcome arrives through testFinished().
+    Q_INVOKABLE void test(const QString &address, int port, const QString &key);
+    Q_INVOKABLE void testSlave(int id);
+
+    QVariantList monitors() const;
+    QRect layoutBounds() const;
+    QRectF layoutBoundsF() const { return layoutBounds(); }
+    int activeSlave() const { return m_activeSlave; }
+    // Drops a slave's screen at this layout position; it snaps against the nearest edge.
+    Q_INVOKABLE void moveSlave(int id, int x, int y);
+
+    int listenPort() const { return m_listenPort; }
+    void setListenPort(int port);
+    QString slaveKey() const { return m_slaveKey; }
+    void setSlaveKey(const QString &key);
+    QStringList localAddresses() const { return m_localAddresses; }
+    QString slaveStatus() const { return m_slaveStatus; }
+    QString slaveStatusTone() const { return m_slaveStatusTone; }
+
+    // Emits summaryChanged() with the current state.
+    void updateSummary();
+
+signals:
+    void roleChanged();
+    void receiveFolderChanged();
+    void fileTargetsChanged();
+    void pendingFilesChanged();
+    // Something worth a toast; tone is a BToastHost tone.
+    void notify(const QString &text, const QString &tone);
+    void sharingChanged();
+    void testingChanged();
+    void testFinished(bool ok, const QString &message);
+    void layoutChanged();
+    void activeSlaveChanged();
+    void slaveSettingsChanged();
+    void localAddressesChanged();
+    void slaveStatusChanged();
+    // For the tray icon: 0 idle, 1 connected, 2 controlling a slave; detail for the tooltip.
+    void summaryChanged(int state, const QString &detail);
+
+private:
+    void applyRole();
+    void stopRole();
+    QString peerName(int peerId) const;
+    void refreshScreens();
+    void normalizeLayout();
+    void applyLayout();
+    void applyMaster();
+    void applySlave();
+    void updateSlaveStatus();
+    void refreshLocalAddresses();
+    floofy::SecretKey keyFor(const QString &passphrase);
+
+    QSettings m_settings;
+    Role m_role = Unset;
+    QString m_receiveFolder;
+
+    QThread m_netThread;
+    QThread m_bulkThread;
+    floofy::BulkHub *m_bulk = nullptr; // clipboard and files, on the bulk thread
+    ClipboardSync m_clipboard;
+    TransferModel m_transfers;
+    QSet<int> m_fileTargets; // peers whose bulk connection is up
+    QStringList m_pendingFiles;
+    int m_nextTransferId = 1;
+    floofy::OutQueue m_queue;
+    floofy::MasterHub *m_hub = nullptr;      // while this PC is the master
+    floofy::SlaveSession *m_slave = nullptr; // while this PC is a slave
+    QHash<QString, floofy::SecretKey> m_keys;
+    InputCapture *m_capture = nullptr;   // master: the keyboard and mouse hooks
+    InputInjector *m_injector = nullptr; // slave: replays the master's input
+
+    QList<QRect> m_monitors;
+    int m_activeSlave = 0;
+
+    SlaveListModel m_slaves;
+    bool m_sharing = true;
+    bool m_testing = false;
+    int m_testRequest = 0;
+    QString m_testAddress;
+    int m_testPort = 0;
+
+    int m_listenPort = floofy::kDefaultPort;
+    QString m_slaveKey;
+    QStringList m_localAddresses;
+    QTimer m_addressTimer;
+    bool m_listening = false;
+    QString m_listenError;
+    QString m_masterAddress;
+    QString m_slaveStatus;
+    QString m_slaveStatusTone = "neutral";
+};

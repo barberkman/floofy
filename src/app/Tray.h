@@ -1,0 +1,31 @@
+#pragma once
+
+#include <QIcon>
+#include <QMenu>
+#include <QObject>
+#include <QPointer>
+#include <QSystemTrayIcon>
+
+class QWindow;
+
+// Tray icon: click opens the window, the menu quits. The window only hides when closed.
+class Tray : public QObject
+{
+    Q_OBJECT
+
+public:
+    enum State { Idle, Connected, Controlling };
+
+    explicit Tray(QWindow *window, QObject *parent = nullptr);
+
+    // detail goes in the tooltip, e.g. the name of the slave being controlled.
+    void setState(State state, const QString &detail = QString());
+    void showWindow();
+
+    static QIcon icon(State state);
+
+private:
+    QPointer<QWindow> m_window;
+    QSystemTrayIcon m_tray;
+    QMenu m_menu;
+};
