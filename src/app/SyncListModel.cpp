@@ -26,6 +26,8 @@ QVariant SyncListModel::data(const QModelIndex &index, int role) const
     case CanSyncRole: return canSync(entry);
     case HeldRole: return entry.status.state == SyncStatus::Held;
     case ReplacesRole: return entry.status.replaces;
+    case DeletesRole: return entry.status.deletes;
+    case DeleteExtrasRole: return entry.deleteExtras;
     case DestinationNameRole: return isSource(entry) ? entry.peerName : tr("this PC");
     }
     return QVariant();
@@ -44,6 +46,8 @@ QHash<int, QByteArray> SyncListModel::roleNames() const
         { CanSyncRole, "canSync" },
         { HeldRole, "held" },
         { ReplacesRole, "replaces" },
+        { DeletesRole, "deletes" },
+        { DeleteExtrasRole, "deleteExtras" },
         { DestinationNameRole, "destinationName" },
     };
 }
@@ -76,6 +80,7 @@ QString SyncListModel::statusText(const SyncPairEntry &entry) const
         return tr("Waiting for a folder to be chosen on %1").arg(entry.peerName);
 
     const SyncStatus &status = entry.status;
+    QStringList parts;
     switch (status.state) {
     case SyncStatus::Idle:
         return tr("Ready");
@@ -84,13 +89,16 @@ QString SyncListModel::statusText(const SyncPairEntry &entry) const
     case SyncStatus::Copying:
         return tr("Copying %1 of %2").arg(status.done).arg(status.total);
     case SyncStatus::Held:
-        return tr("Files to replace: %1. Press Sync to confirm.").arg(status.replaces);
+        if (status.replaces > 0)
+            parts.append(tr("To replace: %1").arg(status.replaces));
+        if (status.deletes > 0)
+            parts.append(tr("To delete: %1").arg(status.deletes));
+        return tr("%1. Press Sync to confirm.").arg(parts.join(" \u00b7 "));
     case SyncStatus::Failed:
         return status.error;
     case SyncStatus::Done:
         break;
     }
-    QStringList parts;
     if (status.copied > 0)
         parts.append(tr("%1 copied").arg(status.copied));
     if (status.deleted > 0)
@@ -150,6 +158,7 @@ void SyncListModel::load(QSettings &settings)
         entry.toSlave = settings.value("toSlave", true).toBool();
         entry.automatic = settings.value("automatic").toBool();
         entry.synced = settings.value("synced").toBool();
+        entry.deleteExtras = settings.value("deleteExtras").toBool();
         entry.folder = settings.value("folder").toString();
         entry.remoteFolder = settings.value("remoteFolder").toString();
         entries.append(entry);
@@ -171,6 +180,7 @@ void SyncListModel::save(QSettings &settings) const
         settings.setValue("toSlave", entry.toSlave);
         settings.setValue("automatic", entry.automatic);
         settings.setValue("synced", entry.synced);
+        settings.setValue("deleteExtras", entry.deleteExtras);
         settings.setValue("folder", entry.folder);
         settings.setValue("remoteFolder", entry.remoteFolder);
     }
@@ -222,6 +232,10 @@ void SyncListModel::reset(QList<SyncPairEntry> entries)
         if (const SyncPairEntry *existing = find(entry.id)) {
             entry.peerName = existing->peerName;
             entry.connected = existing->connected;
+            // With other folders or settings, a count waiting for confirmation is no longer true.
+            if (entry.toSlave != existing->toSlave || entry.deleteExtras != existing->deleteExtras
+                || entry.folder != existing->folder || entry.remoteFolder != existing->remoteFolder)
+                continue;
             entry.status = existing->status;
             entry.finishedAt = existing->finishedAt;
         }
@@ -252,5 +266,5 @@ void SyncListModel::setStatus(const QString &id, const SyncStatus &status)
     m_entries[row].status = status;
     if (status.state == SyncStatus::Done)
         m_entries[row].finishedAt = QDateTime::currentDateTime();
-    emit dataChanged(index(row), index(row), { StatusTextRole, StatusToneRole, CanSyncRole, HeldRole, ReplacesRole });
+    emit dataChanged(index(row), index(row), { StatusTextRole, StatusToneRole, CanSyncRole, HeldRole, ReplacesRole, DeletesRole });
 }

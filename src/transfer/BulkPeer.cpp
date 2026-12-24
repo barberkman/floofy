@@ -69,6 +69,7 @@ BulkPeer::BulkPeer(int id, QObject *parent)
         m_queue.append(Outgoing{ transferId, path, pairId, relativePath });
         pump();
     });
+    connect(m_sync, &FolderSync::passStopped, this, &BulkPeer::dropSyncFiles);
 }
 
 BulkPeer::~BulkPeer()
@@ -296,6 +297,7 @@ void BulkPeer::pump()
             }
             m_sending = std::move(file);
             m_sendingId = next.id;
+            m_sendingPair = next.pair;
             m_sent = 0;
             FileBegin begin{ quint32(next.id), quint64(m_sending->size()), QFileInfo(next.path).fileName() };
             if (!next.pair.isEmpty()) {
@@ -304,6 +306,9 @@ void BulkPeer::pump()
                 begin.mtime = m_sending->fileTime(QFileDevice::FileModificationTime).toMSecsSinceEpoch();
             }
             m_link->send(begin);
+            // Sending is also how a dead connection is noticed, and that drops the file.
+            if (!m_sending)
+                continue;
         }
 
         const bool ownTransfer = m_sendingId < FolderSync::kFirstFileId; // shown on the Files page
@@ -313,8 +318,8 @@ void BulkPeer::pump()
             const bool complete = m_sent == size;
             m_sending.reset();
             if (complete) {
+                m_awaitingResult.insert(m_sendingId, size); // first, so a dead connection fails it
                 m_link->send(FileEnd{ quint32(m_sendingId) });
-                m_awaitingResult.insert(m_sendingId, size);
                 if (ownTransfer)
                     emit progress(m_sendingId, size, size);
             } else {
@@ -358,6 +363,24 @@ bool BulkPeer::cancel(int transferId)
         }
     }
     return false;
+}
+
+// A sync pass was given up. Its files must not linger: a later pass, perhaps between other
+// folders, would take them for its own.
+void BulkPeer::dropSyncFiles(const QString &pairId)
+{
+    m_queue.removeIf([&pairId](const Outgoing &waiting) { return waiting.pair == pairId; });
+    const QList<quint32> incoming = m_incoming.keys();
+    for (quint32 wireId : incoming) {
+        if (m_incoming.value(wireId).pair == pairId)
+            failIncoming(wireId, QString(), true);
+    }
+    if (m_sending && m_sendingPair == pairId) {
+        m_sending.reset();
+        if (m_ready)
+            m_link->send(FileCancel{ quint32(m_sendingId) });
+        pump();
+    }
 }
 
 void BulkPeer::beginIncoming(const FileBegin &begin)

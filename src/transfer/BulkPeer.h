@@ -78,6 +78,7 @@ private:
     void linkLost();
     void pump();
     void finish(int transferId, bool ok, const QString &message);
+    void dropSyncFiles(const QString &pairId);
     void beginIncoming(const FileBegin &begin);
     void failIncoming(quint32 wireId, const QString &reason, bool tellSender);
 
@@ -99,6 +100,7 @@ private:
     QList<Outgoing> m_queue;
     std::unique_ptr<QFile> m_sending;
     int m_sendingId = 0;
+    QString m_sendingPair; // set for a file of a sync pass
     qint64 m_sent = 0;
     quint64 m_sendReportedAt = 0;
     bool m_pumping = false;

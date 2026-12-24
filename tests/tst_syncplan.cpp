@@ -1,5 +1,6 @@
 #include <QtTest>
 
+#include "WindowsTools.h"
 #include "sync/SyncPlan.h"
 
 #include <QTemporaryDir>
@@ -127,6 +128,53 @@ private slots:
         QCOMPARE(entries[1].mtime, QFileInfo(folder.filePath("top.txt")).lastModified().toMSecsSinceEpoch());
 
         QVERIFY(scanFolder(folder.filePath("empty")).isEmpty());
+    }
+
+    void foldersThatCannotBeListedAreReported()
+    {
+        QTemporaryDir folder;
+        writeFile(folder.filePath("sub/private/a.txt"), "a");
+        writeFile(folder.filePath("sub/open/b.txt"), "b");
+        QDir(folder.path()).mkpath("empty");
+        // Longer than the 260 characters Windows takes without a prefix.
+        QString deep = folder.path();
+        for (int i = 0; i < 4; ++i)
+            deep += "/" + QString(80, QChar('a' + i));
+        writeFile(deep + "/c.txt", "c");
+        QVERIFY(QFile::exists(deep + "/c.txt"));
+        QVERIFY(unreadableFolders(folder.path()).isEmpty());
+
+        {
+            const Unreadable denied(folder.filePath("sub/private"));
+            QVERIFY(denied.ok);
+            QCOMPARE(unreadableFolders(folder.path()), QStringList({ "sub/private" }));
+        }
+        QVERIFY(unreadableFolders(folder.path()).isEmpty());
+
+        // The folder itself is reported as an empty path.
+        QCOMPARE(unreadableFolders(folder.filePath("missing")), QStringList({ "" }));
+    }
+
+    void extrasOutOfReachAreNotDeleted()
+    {
+        QTemporaryDir folder;
+        QTemporaryDir elsewhere;
+        writeFile(folder.filePath("plain.txt"), "x");
+        writeFile(folder.filePath("sub/inner.txt"), "x");
+        writeFile(elsewhere.filePath("deep/photo.jpg"), "x");
+        QVERIFY(run("cmd", { "/c", "mklink", "/J", QDir::toNativeSeparators(folder.filePath("linked")),
+                             QDir::toNativeSeparators(elsewhere.path()) }));
+
+        const QStringList extras = { "plain.txt", "sub/inner.txt", "linked/deep/photo.jpg", "Private/a.txt",
+                                     "private/deep/b.txt", "private.txt" };
+        // What the source could not read may well still be there; what is behind a junction is
+        // not in this folder at all.
+        QCOMPARE(deletableExtras(extras, folder.path(), { "private" }),
+                 QStringList({ "plain.txt", "sub/inner.txt", "private.txt" }));
+        QCOMPARE(deletableExtras({ "plain.txt" }, folder.path(), {}), QStringList({ "plain.txt" }));
+
+        QVERIFY(QDir().rmdir(folder.filePath("linked"))); // only the junction, not what it leads to
+        QVERIFY(QFile::exists(elsewhere.filePath("deep/photo.jpg")));
     }
 };
 

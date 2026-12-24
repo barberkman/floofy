@@ -5,11 +5,40 @@
 #include <QDirIterator>
 #include <QHash>
 
+#include <algorithm>
+#include <filesystem>
+
 namespace floofy {
 
 namespace {
 // FAT and exFAT round modified times, so a copy can be up to two seconds off its source.
 constexpr qint64 kTimeToleranceMs = 2000;
+
+bool canList(const QString &folder)
+{
+    // With this prefix Windows takes paths longer than 260 characters.
+    const QString path = QDir::toNativeSeparators(QDir(folder).absolutePath());
+    const QString prefixed = path.startsWith("\\\\") ? "\\\\?\\UNC" + path.mid(1) : "\\\\?\\" + path;
+    std::error_code error;
+    const std::filesystem::directory_iterator it(std::filesystem::path(prefixed.toStdWString()), error);
+    return !error;
+}
+
+// Whether a link or junction lies on the way from root to that folder below it. known remembers
+// the answers, as many files share their folders.
+bool isBehindLink(const QDir &root, const QString &folder, QHash<QString, bool> &known)
+{
+    if (folder.isEmpty())
+        return false;
+    const auto it = known.constFind(folder);
+    if (it != known.cend())
+        return *it;
+    const QFileInfo info(root.filePath(folder));
+    const bool result = info.isSymLink() || info.isJunction()
+        || isBehindLink(root, folder.section('/', 0, -2), known);
+    known.insert(folder, result);
+    return result;
+}
 } // namespace
 
 QList<SyncEntry> scanFolder(const QString &root)
@@ -25,6 +54,21 @@ QList<SyncEntry> scanFolder(const QString &root)
                                   info.lastModified().toMSecsSinceEpoch() });
     }
     return entries;
+}
+
+QStringList unreadableFolders(const QString &root)
+{
+    if (!canList(root))
+        return { QString("") };
+    QStringList unreadable;
+    const QDir dir(root);
+    QDirIterator it(root, QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        const QString folder = it.next();
+        if (!canList(folder))
+            unreadable.append(dir.relativeFilePath(folder));
+    }
+    return unreadable;
 }
 
 // Windows file names do not tell upper from lower case, so neither does the comparison.
@@ -47,6 +91,21 @@ SyncPlan planSync(const QList<SyncEntry> &source, const QList<SyncEntry> &destin
             plan.extras.append(entry.path);
     }
     return plan;
+}
+
+QStringList deletableExtras(const QStringList &extras, const QString &root, const QStringList &unreadable)
+{
+    const QDir dir(root);
+    QHash<QString, bool> leadsOut;
+    QStringList deletable;
+    for (const QString &path : extras) {
+        const bool unknown = std::any_of(unreadable.cbegin(), unreadable.cend(), [&](const QString &folder) {
+            return path.startsWith(folder + '/', Qt::CaseInsensitive);
+        });
+        if (!unknown && !isBehindLink(dir, path.section('/', 0, -2), leadsOut))
+            deletable.append(path);
+    }
+    return deletable;
 }
 
 bool isSafeRelativePath(const QString &path)

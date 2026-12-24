@@ -11,7 +11,7 @@
 // Messages sent over the two encrypted TCP connections (control and bulk).
 namespace floofy {
 
-constexpr quint8 kProtocolVersion = 2;
+constexpr quint8 kProtocolVersion = 3;
 constexpr quint16 kDefaultPort = 47600;
 // Largest frame accepted: a clipboard image at its cap plus overhead.
 constexpr quint32 kMaxFrameSize = 40u * 1024 * 1024;
@@ -29,8 +29,8 @@ namespace ClipboardKind {
 enum : quint8 { Text = 1, Png = 2 };
 }
 namespace SyncFlag {
-// Delete: also remove what the source does not have. Confirmed: the user agreed to a first
-// pass that replaces files.
+// Delete: also remove what the source does not have; only the master sets it. Confirmed: files
+// may be replaced and deleted without asking.
 enum : quint8 { Delete = 1, Confirmed = 2 };
 }
 
@@ -68,21 +68,25 @@ struct SyncPair
     bool automatic = false; // sync on connect and when the source changes
     bool synced = false;    // a pass has completed, so replacing files needs no confirmation
     QString folder;         // the sender's own folder, empty while not chosen
+    bool deleteExtras = false; // files the source does not have go to the Recycle Bin
 
     bool operator==(const SyncPair &other) const
     {
         return id == other.id && name == other.name && toSlave == other.toSlave
-            && automatic == other.automatic && synced == other.synced && folder == other.folder;
+            && automatic == other.automatic && synced == other.synced && folder == other.folder
+            && deleteExtras == other.deleteExtras;
     }
 };
 // Each PC's view of the pairs. The master's decides everything but the slave's folder; from
 // the slave's only the ids and folders are read.
 struct SyncPairs { QList<SyncPair> pairs; };
 struct SyncStart { QString id; quint8 flags = 0; };                           // to the source: run a pass
-struct SyncList { QString id; quint8 flags = 0; QList<SyncEntry> entries; }; // the source's files
-// The destination's answer. held: the pass would replace that many files and waits for the
-// user's confirmation; nothing was changed.
-struct SyncNeed { QString id; bool held = false; quint32 replaces = 0; QStringList paths; };
+// The source's files. unreadable: folders it could not look into, so what they hold is not known.
+// destination: the folder the list is meant for; if it has changed meanwhile, the flags are void.
+struct SyncList { QString id; quint8 flags = 0; QList<SyncEntry> entries; QStringList unreadable; QString destination; };
+// The destination's answer. held: the pass would replace and delete that many files and waits
+// for the user's confirmation; nothing was changed.
+struct SyncNeed { QString id; bool held = false; quint32 replaces = 0; quint32 deletes = 0; QStringList paths; };
 struct SyncEnd { QString id; }; // the source sent everything that was needed
 // The destination's result, or from either side with error set when it gives the pass up.
 struct SyncDone { QString id; quint32 copied = 0; quint32 deleted = 0; quint32 failed = 0; QString error; };

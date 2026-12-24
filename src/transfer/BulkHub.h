@@ -56,7 +56,7 @@ private:
     BulkPeer *addPeer(int peerId);
     void broadcast(quint8 kind, const QByteArray &data, int exceptPeer);
     void onClipboard(int peerId, quint8 kind, const QByteArray &data);
-    QList<SyncPair> syncPairsOf(int peerId) const;
+    QList<SyncPairConfig> syncPairsOf(int peerId) const;
 
     QHash<int, BulkPeer *> m_peers;
     QString m_receiveFolder;

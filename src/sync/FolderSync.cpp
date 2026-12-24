@@ -6,6 +6,7 @@
 #include <QDir>
 #include <QFile>
 
+#include <algorithm>
 #include <utility>
 
 namespace floofy {
@@ -23,11 +24,12 @@ SyncStatus failure(const QString &error)
     return status;
 }
 
-SyncStatus held(int replaces)
+SyncStatus held(int replaces, int deletes)
 {
     SyncStatus status;
     status.state = SyncStatus::Held;
     status.replaces = replaces;
+    status.deletes = deletes;
     return status;
 }
 
@@ -47,19 +49,57 @@ FolderSync::Pair *FolderSync::find(const QString &pairId)
     return nullptr;
 }
 
-// Both PCs chose a folder and can talk to each other.
+// Both PCs chose a folder, agree on the direction and can talk to each other.
 bool FolderSync::isReady(const Pair &pair) const
 {
-    return m_connected && !pair.config.folder.isEmpty() && !m_remoteFolders.value(pair.config.id).isEmpty();
+    const SyncPair remote = m_remote.value(pair.config.id);
+    return m_connected && !pair.config.folder.isEmpty() && !remote.folder.isEmpty()
+        && remote.toSlave == pair.config.toSlave;
 }
 
-void FolderSync::setPairs(const QList<SyncPair> &pairs)
+// Master: a pass has completed between exactly these two folders, so the next ones replace and
+// delete without asking.
+bool FolderSync::isSettled(const Pair &pair) const
 {
+    return m_master && pair.config.synced && m_remote.value(pair.config.id).folder == pair.remoteFolder;
+}
+
+// The pair without its pass.
+FolderSync::Pair FolderSync::idle(const Pair &pair)
+{
+    Pair idle;
+    idle.config = pair.config;
+    idle.remoteFolder = pair.remoteFolder;
+    idle.armed = pair.armed;
+    return idle;
+}
+
+void FolderSync::setPairs(const QList<SyncPairConfig> &pairs)
+{
+    for (Pair &pair : m_pairs) {
+        const auto it = std::find_if(pairs.cbegin(), pairs.cend(), [&pair](const SyncPairConfig &config) {
+            return config.pair.id == pair.config.id;
+        });
+        const bool sameFolders = it != pairs.cend() && it->pair.folder == pair.config.folder
+            && it->pair.toSlave == pair.config.toSlave;
+        if (sameFolders && it->pair.deleteExtras == pair.config.deleteExtras)
+            continue;
+        pair.armed = false; // with other settings it starts afresh
+        // On a slave deleteExtras is only news of a change the master has already acted on.
+        if (sameFolders && !m_master)
+            continue;
+        // What the running pass planned is about the old settings.
+        pair.again.reset();
+        if (pair.running)
+            giveUp(pair, tr("The pair was changed during the sync"));
+    }
+
     QList<Pair> updated;
-    for (const SyncPair &config : pairs) {
-        const Pair *existing = find(config.id);
+    for (const SyncPairConfig &config : pairs) {
+        const Pair *existing = find(config.pair.id);
         Pair pair = existing ? *existing : Pair(); // a running pass goes on
-        pair.config = config;
+        pair.config = config.pair;
+        pair.remoteFolder = config.remoteFolder;
         updated.append(pair);
     }
     m_pairs = updated;
@@ -74,7 +114,7 @@ void FolderSync::setConnected(bool connected)
         return sendPairs();
 
     m_sent.reset();
-    m_remoteFolders.clear();
+    m_remote.clear();
     for (Pair &pair : m_pairs) {
         pair.armed = false;
         pair.again.reset();
@@ -123,9 +163,13 @@ void FolderSync::start(const QString &pairId, quint8 flags)
 void FolderSync::onMessage(const Message &message)
 {
     if (const SyncPairs *pairs = std::get_if<SyncPairs>(&message)) {
-        m_remoteFolders.clear();
+        const QHash<QString, SyncPair> previous = std::exchange(m_remote, {});
         for (const SyncPair &pair : pairs->pairs)
-            m_remoteFolders.insert(pair.id, pair.folder);
+            m_remote.insert(pair.id, pair);
+        for (Pair &pair : m_pairs) {
+            if (m_remote.value(pair.config.id).folder != previous.value(pair.config.id).folder)
+                pair.armed = false; // another folder over there: it starts afresh
+        }
         emit pairsReceived(pairs->pairs);
         arm();
     } else if (const SyncStart *start = std::get_if<SyncStart>(&message)) {
@@ -162,9 +206,22 @@ void FolderSync::begin(Pair &pair, quint8 flags)
     const QList<SyncEntry> entries = scanFolder(pair.config.folder);
     if (entries.size() > kMaxEntries)
         return giveUp(pair, tr("The folder holds more than %1 files").arg(kMaxEntries));
+    // After the scan, so that a drive that went away during it does not pass for an empty one.
+    const QStringList unreadable = unreadableFolders(pair.config.folder);
+    if (unreadable.contains(QString()))
+        return giveUp(pair, tr("The folder %1 cannot be read").arg(QDir::toNativeSeparators(pair.config.folder)));
     for (const SyncEntry &entry : entries)
         pair.listed.insert(entry.path);
-    emit send(SyncList{ pair.config.id, flags, entries });
+
+    // Deleting is a setting of the pair, not something a request can ask for.
+    bool confirmed = flags & SyncFlag::Confirmed;
+    // A source without any files would empty the destination: that is asked every time.
+    if (isSettled(pair) && !entries.isEmpty())
+        confirmed = true;
+    const bool deleteExtras = m_master && pair.config.deleteExtras;
+    emit send(SyncList{ pair.config.id,
+                        quint8((confirmed ? SyncFlag::Confirmed : 0) | (deleteExtras ? SyncFlag::Delete : 0)),
+                        entries, unreadable, m_remote.value(pair.config.id).folder });
 }
 
 // Destination: compare the source's list with this folder and ask for what differs.
@@ -176,9 +233,9 @@ void FolderSync::onList(const SyncList &list)
         return;
     }
     const SyncPair config = pair->config;
-    *pair = Pair();
-    pair->config = config;
+    *pair = idle(*pair);
     pair->running = true;
+    pair->failed = int(list.unreadable.size());
     SyncStatus status;
     status.state = SyncStatus::Scanning;
     emit statusChanged(list.id, status);
@@ -194,17 +251,22 @@ void FolderSync::onList(const SyncList &list)
     }
     const SyncPlan plan = planSync(offered, scanFolder(config.folder));
 
-    // The first pass of a pair may be going the wrong way: ask before replacing anything.
-    if (!config.synced && !(list.flags & SyncFlag::Confirmed) && plan.replaces > 0) {
-        emit send(SyncNeed{ list.id, true, quint32(plan.replaces), {} });
-        return endPass(*pair, held(plan.replaces));
+    const bool deleteExtras = m_master ? config.deleteExtras : (list.flags & SyncFlag::Delete) != 0;
+    const QStringList extras = deleteExtras ? deletableExtras(plan.extras, config.folder, list.unreadable)
+                                            : QStringList();
+
+    // The first pass of a pair may be going the wrong way: ask before replacing or deleting anything.
+    const bool confirmed = list.destination == config.folder
+        && ((list.flags & SyncFlag::Confirmed) || (isSettled(*pair) && !list.entries.isEmpty()));
+    if (!confirmed && (plan.replaces > 0 || !extras.isEmpty())) {
+        emit send(SyncNeed{ list.id, true, quint32(plan.replaces), quint32(extras.size()), {} });
+        return endPass(*pair, held(plan.replaces, int(extras.size())));
     }
 
     pair->total = int(plan.need.size());
     pair->expected = QSet<QString>(plan.need.cbegin(), plan.need.cend());
-    if (list.flags & SyncFlag::Delete)
-        pair->extras = plan.extras;
-    emit send(SyncNeed{ list.id, false, quint32(plan.replaces), plan.need });
+    pair->extras = extras;
+    emit send(SyncNeed{ list.id, false, quint32(plan.replaces), quint32(extras.size()), plan.need });
     reportCopying(*pair);
 }
 
@@ -215,7 +277,7 @@ void FolderSync::onNeed(const SyncNeed &need)
     if (!pair || !pair->running || !isSource(*pair))
         return;
     if (need.held)
-        return endPass(*pair, held(int(need.replaces)));
+        return endPass(*pair, held(int(need.replaces), int(need.deletes)));
 
     QList<std::pair<int, QString>> files;
     for (const QString &path : need.paths) {
@@ -237,8 +299,11 @@ void FolderSync::onNeed(const SyncNeed &need)
     }
     // A file that cannot be opened is reported back before sendFile returns, so every id is
     // on record by now.
-    for (const auto &[fileId, path] : std::as_const(files))
+    for (const auto &[fileId, path] : std::as_const(files)) {
+        if (!pair->sending.contains(fileId))
+            return; // the connection broke while sending, and the pass with it
         emit sendFile(fileId, folder + '/' + path, pairId, path);
+    }
 }
 
 void FolderSync::fileSent(int transferId, bool)
@@ -283,6 +348,7 @@ void FolderSync::onEnd(const SyncEnd &end)
     status.state = SyncStatus::Done;
     status.copied = pair->copied;
     status.skipped = pair->failed + int(pair->expected.size()); // the source could not read the rest
+    status.pair = pair->config;
 
     const QDir folder(pair->config.folder);
     for (const QString &path : std::as_const(pair->extras)) {
@@ -316,6 +382,7 @@ void FolderSync::onDone(const SyncDone &done)
     status.copied = int(done.copied);
     status.deleted = int(done.deleted);
     status.skipped = int(done.failed);
+    status.pair = pair->config;
     endPass(*pair, status);
 }
 
@@ -338,10 +405,9 @@ void FolderSync::endPass(Pair &pair, const SyncStatus &status)
 {
     const QString pairId = pair.config.id;
     const std::optional<quint8> again = pair.again;
-    Pair idle;
-    idle.config = pair.config;
-    idle.armed = pair.armed;
-    pair = idle;
+    pair = idle(pair);
+    if (status.state == SyncStatus::Failed)
+        emit passStopped(pairId);
     emit statusChanged(pairId, status);
 
     Pair *same = find(pairId); // whoever listens may have changed the pairs

@@ -111,10 +111,11 @@ AppController::AppController(const QString &dataDir, const QString &profile, QOb
     connect(m_bulk, &BulkHub::syncPairsReceived, this, &AppController::onSyncPairs);
     connect(m_bulk, &BulkHub::syncStatusChanged, this, [this](const QString &id, const SyncStatus &status) {
         m_syncPairs.setStatus(id, status);
-        // The first pass that completes settles which way the pair goes: from then on changed
-        // files are replaced without asking.
+        // The first pass that completes settles which way the pair goes: from then on files are
+        // replaced and deleted without asking. Not if the pair was changed just as it ended.
         const SyncPairEntry *entry = m_syncPairs.find(id);
-        if (m_role == Master && entry && status.state == SyncStatus::Done && !entry->synced) {
+        if (m_role == Master && entry && status.state == SyncStatus::Done && !entry->synced
+            && status.pair == entry->definition()) {
             SyncPairEntry synced = *entry;
             synced.synced = true;
             m_syncPairs.update(synced);
@@ -676,7 +677,7 @@ QString AppController::syncFolderConflict(const QString &id, const QString &fold
 }
 
 void AppController::saveSyncPair(const QString &id, const QString &name, int slaveId, bool toSlave,
-                                 bool automatic, const QString &shownFolder)
+                                 bool automatic, bool deleteExtras, const QString &shownFolder)
 {
     const QString folder = QDir::fromNativeSeparators(shownFolder);
     if (folder.isEmpty() || !syncFolderConflict(id, folder).isEmpty())
@@ -685,18 +686,20 @@ void AppController::saveSyncPair(const QString &id, const QString &name, int sla
     SyncPairEntry entry;
     if (const SyncPairEntry *existing = m_syncPairs.find(id))
         entry = *existing;
-    // Another slave, direction or folder: the first pass asks again before it replaces files.
-    if (entry.peerId != slaveId) {
+    // Another slave, direction or folder, or deleting turned on: the first pass asks again before
+    // it replaces or deletes files.
+    if (entry.peerId != slaveId)
         entry.remoteFolder.clear();
+    const bool otherFolders = entry.peerId != slaveId || entry.toSlave != toSlave || entry.folder != folder;
+    if (otherFolders || entry.deleteExtras != deleteExtras)
         entry.status = SyncStatus();
-        entry.synced = false;
-    }
-    if (entry.toSlave != toSlave || entry.folder != folder)
+    if (otherFolders || (deleteExtras && !entry.deleteExtras))
         entry.synced = false;
     entry.name = name.trimmed();
     entry.peerId = slaveId;
     entry.toSlave = toSlave;
     entry.automatic = automatic;
+    entry.deleteExtras = deleteExtras;
     entry.folder = folder;
     if (entry.id.isEmpty()) {
         entry.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
@@ -722,7 +725,8 @@ QVariantMap AppController::syncPairDetails(const QString &id) const
     if (!entry)
         return {};
     return { { "name", entry->name }, { "slaveId", entry->peerId }, { "toSlave", entry->toSlave },
-             { "automatic", entry->automatic }, { "folder", QDir::toNativeSeparators(entry->folder) } };
+             { "automatic", entry->automatic }, { "deleteExtras", entry->deleteExtras },
+             { "folder", QDir::toNativeSeparators(entry->folder) } };
 }
 
 void AppController::chooseSyncFolder(const QString &id)
@@ -742,14 +746,15 @@ void AppController::chooseSyncFolder(const QString &id)
     }
     SyncPairEntry entry = *existing;
     entry.folder = folder;
+    entry.status = SyncStatus(); // it was about the old folder
     m_syncPairs.update(entry);
     m_settings.setValue("syncFolders/" + id, folder);
     applySync();
 }
 
-void AppController::syncNow(const QString &id, bool withDelete, bool confirmed)
+void AppController::syncNow(const QString &id, bool confirmed)
 {
-    const quint8 flags = quint8((withDelete ? SyncFlag::Delete : 0) | (confirmed ? SyncFlag::Confirmed : 0));
+    const quint8 flags = confirmed ? SyncFlag::Confirmed : 0;
     QMetaObject::invokeMethod(m_bulk, [bulk = m_bulk, id, flags] { bulk->startSync(id, flags); });
 }
 
@@ -767,6 +772,7 @@ void AppController::onSyncPairs(int peerId, const QList<SyncPair> &pairs)
             entry.toSlave = pair.toSlave;
             entry.automatic = pair.automatic;
             entry.synced = pair.synced;
+            entry.deleteExtras = pair.deleteExtras;
             entry.folder = m_settings.value("syncFolders/" + pair.id).toString();
             entry.remoteFolder = pair.folder;
             entries.append(entry);
@@ -780,7 +786,8 @@ void AppController::onSyncPairs(int peerId, const QList<SyncPair> &pairs)
                 continue;
             SyncPairEntry entry = *existing;
             entry.remoteFolder = pair.folder;
-            entry.synced = false; // another folder: the first pass asks before it replaces files
+            entry.synced = false; // another folder: the first pass asks before it replaces or deletes files
+            entry.status = SyncStatus();
             m_syncPairs.update(entry);
             changed = true;
         }
@@ -798,8 +805,7 @@ void AppController::applySync()
     QList<SyncPairConfig> configs;
     QHash<QString, QString> watched; // pair id -> this PC's folder
     for (const SyncPairEntry &entry : m_syncPairs.entries()) {
-        configs.append({ SyncPair{ entry.id, entry.name, entry.toSlave, entry.automatic, entry.synced, entry.folder },
-                         entry.peerId });
+        configs.append({ entry.definition(), entry.peerId, entry.remoteFolder });
         const bool source = entry.toSlave == (m_role == Master);
         if (entry.automatic && source && !entry.folder.isEmpty())
             watched.insert(entry.id, entry.folder);
@@ -817,7 +823,7 @@ void AppController::applySync()
     }
     for (auto it = watched.cbegin(); it != watched.cend(); ++it) {
         auto *watcher = new FolderWatcher(it.value(), this);
-        connect(watcher, &FolderWatcher::changed, this, [this, id = it.key()] { syncNow(id, false, false); });
+        connect(watcher, &FolderWatcher::changed, this, [this, id = it.key()] { syncNow(id, false); });
         m_watchers.insert(it.key(), watcher);
     }
 }

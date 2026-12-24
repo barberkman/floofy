@@ -16,6 +16,7 @@ struct SyncPairEntry
     bool toSlave = true;  // the master's folder is the source
     bool automatic = false;
     bool synced = false;  // a pass has completed (kept by the master)
+    bool deleteExtras = false; // files the source does not have are deleted
     QString folder;       // this PC's folder, empty while not chosen
     QString remoteFolder; // the other PC's, as it last reported
 
@@ -24,6 +25,9 @@ struct SyncPairEntry
     bool connected = false;
     floofy::SyncStatus status;
     QDateTime finishedAt; // when the last pass ended
+
+    // The pair as the sync knows it.
+    floofy::SyncPair definition() const { return { id, name, toSlave, automatic, synced, folder, deleteExtras }; }
 };
 
 // The sync pairs for the Sync page. On the master they are its own and are saved; on a slave
@@ -45,8 +49,10 @@ public:
         StatusToneRole,      // a BBadge tone
         HasFolderRole,       // this PC's folder is chosen
         CanSyncRole,         // connected, both folders chosen and no pass running
-        HeldRole,            // the last pass stopped to ask before replacing files ...
-        ReplacesRole,        // ... this many
+        HeldRole,            // the last pass stopped to ask before ...
+        ReplacesRole,        // ... replacing this many files
+        DeletesRole,         // ... and deleting this many
+        DeleteExtrasRole,    // the pair is set to delete
         DestinationNameRole, // the PC whose folder a pass changes
     };
 
@@ -69,7 +75,7 @@ public:
     void update(const SyncPairEntry &entry);
     void remove(const QString &id);
     void removePeer(int peerId);
-    // Replaces the whole list; pairs that stay keep what is known of their sync.
+    // Replaces the whole list; pairs that stay as they are keep what is known of their sync.
     void reset(QList<SyncPairEntry> entries);
     void setPeer(int peerId, const QString &name, bool connected);
     void setStatus(const QString &id, const floofy::SyncStatus &status);

@@ -21,6 +21,7 @@ BDialog {
         folder = details.folder ?? ""
         directionControl.currentIndex = (details.toSlave ?? true) ? 0 : 1
         automaticSwitch.checked = details.automatic ?? false
+        deleteSwitch.checked = details.deleteExtras ?? false
         slaveBox.currentIndex = id.length > 0 ? slaveBox.indexOfValue(details.slaveId) : 0
         open()
     }
@@ -32,30 +33,68 @@ BDialog {
     acceptEnabled: valid
     onOpened: nameField.forceActiveFocus()
     onAccepted: App.saveSyncPair(pairId, nameField.text, slaveBox.currentValue, directionControl.currentIndex === 0,
-                                 automaticSwitch.checked, folder)
+                                 automaticSwitch.checked, deleteSwitch.checked, folder)
+
+    component SwitchRow: RowLayout {
+        id: row
+
+        property string title
+        property string description
+        property alias checked: rowSwitch.checked
+
+        Layout.fillWidth: true
+        spacing: Theme.space.md
+
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: Theme.space.xxs
+
+            BText {
+                text: row.title
+                variant: "subheadline"
+            }
+            BText {
+                Layout.fillWidth: true
+                text: row.description
+                variant: "footnote"
+                color: Theme.color.labelSecondary
+                wrapMode: Text.WordWrap
+            }
+        }
+        BSwitch {
+            id: rowSwitch
+            Accessible.name: row.title
+        }
+    }
 
     ColumnLayout {
         spacing: Theme.space.lg
 
-        BFormField {
+        RowLayout {
             Layout.fillWidth: true
-            label: qsTr("Name")
+            spacing: Theme.space.md
 
-            BTextField {
-                id: nameField
-                placeholderText: qsTr("Work")
+            BFormField {
+                Layout.fillWidth: true
+                Layout.preferredWidth: 1 // both fields take half
+                label: qsTr("Name")
+
+                BTextField {
+                    id: nameField
+                    placeholderText: qsTr("Work")
+                }
             }
-        }
+            BFormField {
+                Layout.fillWidth: true
+                Layout.preferredWidth: 1
+                label: qsTr("Slave")
 
-        BFormField {
-            Layout.fillWidth: true
-            label: qsTr("Slave")
-
-            BComboBox {
-                id: slaveBox
-                model: App.slaves
-                textRole: "name"
-                valueRole: "slaveId"
+                BComboBox {
+                    id: slaveBox
+                    model: App.slaves
+                    textRole: "name"
+                    valueRole: "slaveId"
+                }
             }
         }
 
@@ -78,47 +117,39 @@ BDialog {
             helperText: qsTr("The slave's folder is chosen on the slave, on its Sync page.")
             errorText: dialog.conflict
 
-            BTextField {
-                readOnly: true
-                text: dialog.folder
-                placeholderText: qsTr("No folder chosen")
-            }
-        }
+            RowLayout {
+                spacing: Theme.space.sm
 
-        BButton {
-            variant: "secondary"
-            text: dialog.folder.length > 0 ? qsTr("Choose another folder") : qsTr("Choose folder")
-            onClicked: {
-                const picked = App.pickFolder(dialog.folder)
-                if (picked.length > 0)
-                    dialog.folder = picked
-            }
-        }
-
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: Theme.space.md
-
-            ColumnLayout {
-                Layout.fillWidth: true
-                spacing: Theme.space.xxs
-
-                BText {
-                    text: qsTr("Sync automatically")
-                    variant: "subheadline"
-                }
-                BText {
+                BTextField {
                     Layout.fillWidth: true
-                    text: qsTr("When the two PCs connect and whenever the source folder changes. Otherwise only when you press Sync.")
-                    variant: "footnote"
-                    color: Theme.color.labelSecondary
-                    wrapMode: Text.WordWrap
+                    readOnly: true
+                    text: dialog.folder
+                    placeholderText: qsTr("No folder chosen")
+                    error: dialog.conflict.length > 0
+                }
+                BButton {
+                    variant: "secondary"
+                    text: qsTr("Choose")
+                    Accessible.name: qsTr("Choose the folder on this PC")
+                    onClicked: {
+                        const picked = App.pickFolder(dialog.folder)
+                        if (picked.length > 0)
+                            dialog.folder = picked
+                    }
                 }
             }
-            BSwitch {
-                id: automaticSwitch
-                Accessible.name: qsTr("Sync automatically")
-            }
+        }
+
+        SwitchRow {
+            id: automaticSwitch
+            title: qsTr("Sync automatically")
+            description: qsTr("When the two PCs connect and whenever the source folder changes. Otherwise only when you press Sync.")
+        }
+
+        SwitchRow {
+            id: deleteSwitch
+            title: qsTr("Delete files the source no longer has")
+            description: qsTr("They go to the Recycle Bin on the destination. The first sync asks before it deletes.")
         }
     }
 }

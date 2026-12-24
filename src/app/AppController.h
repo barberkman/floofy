@@ -102,16 +102,16 @@ public:
     Q_INVOKABLE QString pickFolder(const QString &current);
     // Why that folder cannot be this PC's folder of the pair (empty id: a new pair), or nothing.
     Q_INVOKABLE QString syncFolderConflict(const QString &id, const QString &folder) const;
-    // Master: adds a pair (empty id) or changes one.
+    // Master: adds a pair (empty id) or changes one. deleteExtras: every pass also moves what the
+    // source does not have to the Recycle Bin.
     Q_INVOKABLE void saveSyncPair(const QString &id, const QString &name, int slaveId, bool toSlave,
-                                  bool automatic, const QString &folder);
+                                  bool automatic, bool deleteExtras, const QString &folder);
     Q_INVOKABLE void removeSyncPair(const QString &id);
-    Q_INVOKABLE QVariantMap syncPairDetails(const QString &id) const; // name, slaveId, toSlave, automatic, folder
+    Q_INVOKABLE QVariantMap syncPairDetails(const QString &id) const; // name, slaveId, toSlave, automatic, deleteExtras, folder
     // Slave: picks this PC's folder for a pair.
     Q_INVOKABLE void chooseSyncFolder(const QString &id);
-    // withDelete: also move what the source does not have to the Recycle Bin. confirmed: the
-    // user agreed to a first pass that replaces files.
-    Q_INVOKABLE void syncNow(const QString &id, bool withDelete, bool confirmed);
+    // confirmed: the user agreed to the files the held pass would replace and delete.
+    Q_INVOKABLE void syncNow(const QString &id, bool confirmed);
 
     SlaveListModel *slaves() { return &m_slaves; }
     bool sharing() const { return m_sharing; }

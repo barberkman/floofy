@@ -132,12 +132,12 @@ void BulkHub::setSyncPairs(const QList<SyncPairConfig> &pairs)
         it.value()->sync()->setPairs(syncPairsOf(it.key()));
 }
 
-QList<SyncPair> BulkHub::syncPairsOf(int peerId) const
+QList<SyncPairConfig> BulkHub::syncPairsOf(int peerId) const
 {
-    QList<SyncPair> pairs;
+    QList<SyncPairConfig> pairs;
     for (const SyncPairConfig &config : m_syncPairs) {
         if (config.peerId == peerId)
-            pairs.append(config.pair);
+            pairs.append(config);
     }
     return pairs;
 }

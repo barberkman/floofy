@@ -39,7 +39,7 @@ Item {
                 BText {
                     width: parent.width
                     text: page.master
-                        ? qsTr("Each folder is copied one way between this PC and a slave. Files that only the destination has are kept.")
+                        ? qsTr("Each folder is copied one way between this PC and a slave. Files that only the destination has are kept, unless the folder is set to delete them.")
                         : qsTr("The master decides which folders sync and which way. Choose this PC's folder for each.")
                     color: Theme.color.labelSecondary
                     wrapMode: Text.WordWrap
@@ -102,6 +102,8 @@ Item {
                                 required property bool canSync
                                 required property bool held
                                 required property int replaces
+                                required property int deletes
+                                required property bool deleteExtras
                                 required property string destinationName
 
                                 readonly property var toneLabels: ({
@@ -110,7 +112,8 @@ Item {
                                     "danger": qsTr("Failed")
                                 })
 
-                                text: row.automatic ? qsTr("%1 \u00b7 automatic").arg(row.name) : row.name
+                                text: [row.name].concat(row.automatic ? qsTr("automatic") : [],
+                                                        row.deleteExtras ? qsTr("deletes") : []).join(" \u00b7 ")
                                 subtitle: row.pathText + "\n" + row.statusText
                                 interactive: false
                                 separator: row.index < App.syncPairs.count - 1
@@ -134,9 +137,9 @@ Item {
                                             if (!row.hasFolder)
                                                 App.chooseSyncFolder(row.pairId)
                                             else if (row.held)
-                                                replaceDialog.openFor(row.pairId, row.name, row.destinationName, row.replaces)
+                                                confirmDialog.openFor(row.pairId, row.name, row.destinationName, row.replaces, row.deletes)
                                             else
-                                                App.syncNow(row.pairId, false, false)
+                                                App.syncNow(row.pairId, false)
                                         }
                                     }
                                     BButton {
@@ -155,12 +158,6 @@ Item {
                                             x: moreButton.width - width
                                             y: moreButton.height + Theme.space.xs
 
-                                            BMenuItem {
-                                                text: qsTr("Sync with delete")
-                                                iconName: "copy"
-                                                enabled: row.canSync
-                                                onTriggered: deleteDialog.openFor(row.pairId, row.name, row.destinationName)
-                                            }
                                             BMenuItem {
                                                 text: page.master ? qsTr("Edit") : qsTr("Change folder")
                                                 iconName: "pencil"
@@ -194,56 +191,36 @@ Item {
         id: syncDialog
     }
 
-    // A pair's first pass stopped because it would overwrite files: the direction may be wrong.
+    // A pass stopped because it would replace or delete files: the direction or a folder may be wrong.
     BDialog {
-        id: replaceDialog
+        id: confirmDialog
 
         property string pairId
         property string pairName
         property string destinationName
         property int replaces: 0
+        property int deletes: 0
 
-        function openFor(id: string, name: string, destination: string, count: int) {
+        function openFor(id: string, name: string, destination: string, replaceCount: int, deleteCount: int) {
             pairId = id
             pairName = name
             destinationName = destination
-            replaces = count
+            replaces = replaceCount
+            deletes = deleteCount
             open()
         }
 
-        title: qsTr("Replace files on %1?").arg(destinationName)
-        text: qsTr("This is the first sync of %1. Files in the folder on %2 that differ from the source are replaced by the source's version. Files to replace: %3.")
-            .arg(pairName).arg(destinationName).arg(replaces)
-        iconName: "alert"
-        tone: "warning"
-        acceptText: qsTr("Replace and sync")
+        title: qsTr("Change files on %1?").arg(destinationName)
+        text: [qsTr("Syncing %1 changes files in the folder on %2.").arg(pairName).arg(destinationName)]
+            .concat(replaces > 0 ? qsTr("Replaced by the source's version: %1.").arg(replaces) : [],
+                    deletes > 0 ? qsTr("Moved to the Recycle Bin because the source does not have them: %1.").arg(deletes) : [])
+            .join("\n")
+        iconName: deletes > 0 ? "trash" : "alert"
+        tone: deletes > 0 ? "danger" : "warning"
+        acceptText: deletes > 0 ? qsTr("Sync and delete") : qsTr("Replace and sync")
         rejectText: qsTr("Cancel")
-        onAccepted: App.syncNow(pairId, false, true)
-    }
-
-    BDialog {
-        id: deleteDialog
-
-        property string pairId
-        property string pairName
-        property string destinationName
-
-        function openFor(id: string, name: string, destination: string) {
-            pairId = id
-            pairName = name
-            destinationName = destination
-            open()
-        }
-
-        title: qsTr("Sync %1 with delete?").arg(pairName)
-        text: qsTr("Files in the folder on %1 that the source folder does not have are moved to the Recycle Bin there. Files that differ are replaced.")
-            .arg(destinationName)
-        iconName: "trash"
-        tone: "danger"
-        acceptText: qsTr("Sync and delete")
-        rejectText: qsTr("Cancel")
-        acceptVariant: "destructive"
-        onAccepted: App.syncNow(pairId, true, true)
+        acceptVariant: deletes > 0 ? "destructive" : "primary"
+        onAccepted: App.syncNow(pairId, true)
     }
 
     BDialog {

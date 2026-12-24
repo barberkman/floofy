@@ -74,11 +74,11 @@ template <class A> void io(A &a, FileEnd &m) { a & m.id; }
 template <class A> void io(A &a, FileCancel &m) { a & m.id; }
 template <class A> void io(A &a, FileResult &m) { a & m.id & m.ok; }
 template <class A> void io(A &a, SyncEntry &m) { a & m.path & m.size & m.mtime; }
-template <class A> void io(A &a, SyncPair &m) { a & m.id & m.name & m.toSlave & m.automatic & m.synced & m.folder; }
+template <class A> void io(A &a, SyncPair &m) { a & m.id & m.name & m.toSlave & m.automatic & m.synced & m.folder & m.deleteExtras; }
 template <class A> void io(A &a, SyncPairs &m) { a & m.pairs; }
 template <class A> void io(A &a, SyncStart &m) { a & m.id & m.flags; }
-template <class A> void io(A &a, SyncList &m) { a & m.id & m.flags & m.entries; }
-template <class A> void io(A &a, SyncNeed &m) { a & m.id & m.held & m.replaces & m.paths; }
+template <class A> void io(A &a, SyncList &m) { a & m.id & m.flags & m.entries & m.unreadable & m.destination; }
+template <class A> void io(A &a, SyncNeed &m) { a & m.id & m.held & m.replaces & m.deletes & m.paths; }
 template <class A> void io(A &a, SyncEnd &m) { a & m.id; }
 template <class A> void io(A &a, SyncDone &m) { a & m.id & m.copied & m.deleted & m.failed & m.error; }
 

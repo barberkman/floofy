@@ -43,6 +43,14 @@ INPUT buttonInput(int button, bool down)
 // without a scancode (some media keys) goes by virtual-key code instead.
 INPUT keyInput(int scan, int vk, bool down, bool extended)
 {
+    // Windows marks these two as extended although their scancodes are not; sent that way they
+    // are no key at all.
+    if (vk == VK_RSHIFT || vk == VK_NUMLOCK)
+        extended = false;
+    // Pause is reported with the scancode of Num Lock.
+    if (vk == VK_PAUSE)
+        scan = 0;
+
     INPUT input = {};
     input.type = INPUT_KEYBOARD;
     if (scan != 0) {

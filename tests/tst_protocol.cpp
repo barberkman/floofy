@@ -91,10 +91,12 @@ private slots:
         QCOMPARE(begin.pair, QString("pair-1"));
         QCOMPARE(begin.mtime, 1700000000123ll);
 
-        const SyncPair first{ "pair-1", QString::fromUtf8("Belgeler"), false, true, true, "D:/Work" };
+        const SyncPair first{ "pair-1", QString::fromUtf8("Belgeler"), false, true, true, "D:/Work", true };
         const SyncPair second{ "pair-2", "Photos", true, false, false, QString() };
         const SyncPairs pairs = roundTrip(SyncPairs{ { first, second } });
         QCOMPARE(pairs.pairs, QList<SyncPair>({ first, second }));
+        QCOMPARE(pairs.pairs[0].deleteExtras, true);
+        QCOMPARE(pairs.pairs[1].deleteExtras, false);
         QVERIFY(roundTrip(SyncPairs{}).pairs.isEmpty());
 
         const SyncStart start = roundTrip(SyncStart{ "pair-1", SyncFlag::Delete | SyncFlag::Confirmed });
@@ -102,7 +104,8 @@ private slots:
         QCOMPARE(start.flags, quint8(SyncFlag::Delete | SyncFlag::Confirmed));
 
         const SyncList list = roundTrip(SyncList{ "pair-1", SyncFlag::Delete,
-                                                  { { "a.txt", 5000000000ull, -5 }, { QString::fromUtf8("alt/şubat.pdf"), 0, 99 } } });
+                                                  { { "a.txt", 5000000000ull, -5 }, { QString::fromUtf8("alt/şubat.pdf"), 0, 99 } },
+                                                  { "private" }, "E:/Copy" });
         QCOMPARE(list.id, QString("pair-1"));
         QCOMPARE(list.flags, quint8(SyncFlag::Delete));
         QCOMPARE(list.entries.size(), 2);
@@ -111,11 +114,14 @@ private slots:
         QCOMPARE(list.entries[0].mtime, -5ll);
         QCOMPARE(list.entries[1].path, QString::fromUtf8("alt/şubat.pdf"));
         QCOMPARE(list.entries[1].mtime, 99ll);
+        QCOMPARE(list.unreadable, QStringList({ "private" }));
+        QCOMPARE(list.destination, QString("E:/Copy"));
 
-        const SyncNeed need = roundTrip(SyncNeed{ "pair-1", true, 3, { "a.txt", "b/c.txt" } });
+        const SyncNeed need = roundTrip(SyncNeed{ "pair-1", true, 3, 5, { "a.txt", "b/c.txt" } });
         QCOMPARE(need.id, QString("pair-1"));
         QCOMPARE(need.held, true);
         QCOMPARE(need.replaces, 3u);
+        QCOMPARE(need.deletes, 5u);
         QCOMPARE(need.paths, QStringList({ "a.txt", "b/c.txt" }));
 
         QCOMPARE(roundTrip(SyncEnd{ "pair-1" }).id, QString("pair-1"));
@@ -130,7 +136,7 @@ private slots:
 
     void aListThatClaimsMoreItemsThanItHoldsIsRejected()
     {
-        QByteArray bytes = encode(SyncNeed{ "pair-1", false, 0, { "a.txt" } });
+        QByteArray bytes = encode(SyncNeed{ "pair-1", false, 0, 0, { "a.txt" } });
         // The count sits right before the one path: four bytes of count, four of length, five of text.
         bytes[bytes.size() - 13] = char(0xff);
         bytes[bytes.size() - 10] = char(0x7f);
