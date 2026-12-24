@@ -71,6 +71,7 @@ int main(int argc, char *argv[])
     QObject::connect(&controller, &AppController::summaryChanged, &tray, [&tray](int state, const QString &detail) {
         tray.setState(Tray::State(state), detail);
     });
+    QObject::connect(&controller, &AppController::monitorSwitchFailed, &tray, &Tray::showWarning);
     controller.updateSummary();
     QObject::connect(&instanceServer, &QLocalServer::newConnection, &tray, [&instanceServer, &tray] {
         while (QLocalSocket *knock = instanceServer.nextPendingConnection())

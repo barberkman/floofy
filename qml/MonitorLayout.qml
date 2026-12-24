@@ -5,7 +5,8 @@ import Floofy
 
 // This PC's monitors and the slaves' screens, drawn to scale like Windows display settings.
 // A slave's screen can be dragged; when released it snaps against the nearest edge. The
-// cursor crosses between PCs wherever two screens touch.
+// cursor crosses between PCs wherever two screens touch. A slave that shares this PC's main
+// display is named on that display instead of having a screen of its own.
 Item {
     id: view
 
@@ -27,6 +28,8 @@ Item {
 
             required property var modelData
             required property int index
+            readonly property string pcName: App.monitors.length > 1 ? qsTr("This PC %1").arg(index + 1) : qsTr("This PC")
+            readonly property bool shared: App.sharedSlaveName.length > 0 && modelData.x === 0 && modelData.y === 0
 
             x: view.originX + (monitor.modelData.x - view.bounds.x) * view.factor
             y: view.originY + (monitor.modelData.y - view.bounds.y) * view.factor
@@ -41,7 +44,7 @@ Item {
                 anchors.centerIn: parent
                 width: parent.width - Theme.space.sm * 2
                 horizontalAlignment: Text.AlignHCenter
-                text: App.monitors.length > 1 ? qsTr("This PC %1").arg(monitor.index + 1) : qsTr("This PC")
+                text: monitor.shared ? qsTr("%1 / %2").arg(monitor.pcName).arg(App.sharedSlaveName) : monitor.pcName
                 variant: "callout"
                 color: Theme.color.labelSecondary
                 elide: Text.ElideRight
@@ -62,6 +65,7 @@ Item {
             required property int screenY
             required property int screenWidth
             required property int screenHeight
+            required property bool sharesMonitor
 
             // How far it has been dragged from its place, in view pixels.
             property point dragged: Qt.point(0, 0)
@@ -69,6 +73,7 @@ Item {
             x: view.originX + (slave.screenX - view.bounds.x) * view.factor + slave.dragged.x
             y: view.originY + (slave.screenY - view.bounds.y) * view.factor + slave.dragged.y
             z: drag.active ? 1 : 0
+            visible: !slave.sharesMonitor
             width: slave.screenWidth * view.factor
             height: slave.screenHeight * view.factor
             radius: Theme.radius.sm

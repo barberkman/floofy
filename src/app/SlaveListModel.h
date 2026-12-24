@@ -18,6 +18,8 @@ struct SlaveEntry
     QString key; // the passphrase as typed
     QPoint position;            // top-left of its screen in the layout
     QSize screen{ 1920, 1080 }; // its screen size as last reported
+    bool sharesMonitor = false; // it is another input of this PC's main display, so it has no place of its own
+    int monitorInput = 17;      // which input that is, as the MCCS code: HDMI 1
     floofy::SlaveStatus status;
 };
 
@@ -43,6 +45,7 @@ public:
         ScreenYRole,
         ScreenWidthRole,
         ScreenHeightRole,
+        SharesMonitorRole,
     };
 
     using QAbstractListModel::QAbstractListModel;
@@ -55,6 +58,7 @@ public:
     int connectedCount() const;
     const QList<SlaveEntry> &entries() const { return m_entries; }
     const SlaveEntry *find(int id) const;
+    const SlaveEntry *sharingMonitor() const; // at most one slave does
 
     void load(QSettings &settings);
     void save(QSettings &settings) const;

@@ -14,6 +14,7 @@
 #include <QSettings>
 #include <QStringList>
 #include <QThread>
+#include <QThreadPool>
 #include <QTimer>
 #include <QVariantList>
 #include <QVariantMap>
@@ -61,6 +62,10 @@ class AppController : public QObject
     Q_PROPERTY(QVariantList monitors READ monitors NOTIFY layoutChanged)
     Q_PROPERTY(QRectF layoutBounds READ layoutBoundsF NOTIFY layoutChanged)
     Q_PROPERTY(int activeSlave READ activeSlave NOTIFY activeSlaveChanged) // 0: this PC has control
+    // The slave on another input of this PC's main display, or empty. The shortcut switches the
+    // monitor, keyboard and mouse between the two.
+    Q_PROPERTY(QString sharedSlaveName READ sharedSlaveName NOTIFY layoutChanged)
+    Q_PROPERTY(QString monitorShortcut READ monitorShortcut NOTIFY monitorShortcutChanged)
 
     // Slave
     Q_PROPERTY(int listenPort READ listenPort WRITE setListenPort NOTIFY slaveSettingsChanged)
@@ -119,9 +124,11 @@ public:
     bool testing() const { return m_testing; }
 
     // id 0 adds a slave; otherwise the slave with that id is changed. Returns the id.
-    Q_INVOKABLE int saveSlave(int id, const QString &name, const QString &address, int port, const QString &key);
+    // sharesMonitor: it is on that input (MCCS code) of this PC's main display.
+    Q_INVOKABLE int saveSlave(int id, const QString &name, const QString &address, int port, const QString &key,
+                              bool sharesMonitor, int monitorInput);
     Q_INVOKABLE void removeSlave(int id);
-    Q_INVOKABLE QVariantMap slaveDetails(int id) const; // name, address, port, key
+    Q_INVOKABLE QVariantMap slaveDetails(int id) const; // name, address, port, key, sharesMonitor, monitorInput
     // One connection attempt; the outcome arrives through testFinished().
     Q_INVOKABLE void test(const QString &address, int port, const QString &key);
     Q_INVOKABLE void testSlave(int id);
@@ -132,6 +139,10 @@ public:
     int activeSlave() const { return m_activeSlave; }
     // Drops a slave's screen at this layout position; it snaps against the nearest edge.
     Q_INVOKABLE void moveSlave(int id, int x, int y);
+    QString sharedSlaveName() const;
+    QString monitorShortcut() const;
+    // Takes a key press (Qt::Key and modifiers) as the new shortcut; false when it cannot be one.
+    Q_INVOKABLE bool recordMonitorShortcut(int key, int modifiers);
 
     int listenPort() const { return m_listenPort; }
     void setListenPort(int port);
@@ -156,6 +167,9 @@ signals:
     void testFinished(bool ok, const QString &message);
     void layoutChanged();
     void activeSlaveChanged();
+    void monitorShortcutChanged();
+    // The monitor ignored a switch. For the tray, as the window is usually closed then.
+    void monitorSwitchFailed(const QString &text);
     void slaveSettingsChanged();
     void localAddressesChanged();
     void slaveStatusChanged();
@@ -172,6 +186,11 @@ private:
     void refreshScreens();
     void normalizeLayout();
     void applyLayout();
+    void applyShortcut();
+    void toggleMonitor();
+    void onMonitorSwitched(int slaveId, int ownInput, bool ok);
+    void returnMonitor();
+    void setShownSlave(int slaveId);
     void applyMaster();
     void applySlave();
     void updateSlaveStatus();
@@ -201,6 +220,15 @@ private:
 
     QList<QRect> m_monitors;
     int m_activeSlave = 0;
+
+    // The monitor shared with a slave. Talking to it is slow, so that happens in the pool, one
+    // request at a time.
+    QThreadPool m_monitorPool;
+    bool m_switchingMonitor = false;
+    int m_shownSlave = 0;      // the slave it shows; 0: this PC
+    int m_ownMonitorInput = 0; // this PC's input, as last read before switching away; 0: not known yet
+    QString m_monitorShortcut; // as Shortcut::parse() reads it
+    QTimer m_screenTimer;      // runs until this PC's display has settled after switching back
 
     SlaveListModel m_slaves;
     bool m_sharing = true;

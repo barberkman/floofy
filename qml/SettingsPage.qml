@@ -119,6 +119,22 @@ Item {
                     }
                 }
                 BListItem {
+                    visible: App.role === App.Master && App.sharedSlaveName.length > 0
+                    text: qsTr("Switch monitor")
+                    subtitle: qsTr("Moves the monitor, keyboard and mouse between this PC and %1. To change the shortcut, click it and press the new keys.").arg(App.sharedSlaveName)
+                    interactive: false
+                    separator: true
+
+                    BTextField {
+                        width: 160
+                        size: "sm"
+                        readOnly: true
+                        text: App.monitorShortcut
+                        Accessible.name: qsTr("Shortcut that switches the monitor")
+                        Keys.onPressed: (event) => event.accepted = App.recordMonitorShortcut(event.key, event.modifiers)
+                    }
+                }
+                BListItem {
                     text: qsTr("Received files")
                     subtitle: App.receiveFolder
                     interactive: false

@@ -5,6 +5,7 @@
 #include "platform/win/FolderWatcher.h"
 #include "platform/win/InputCapture.h"
 #include "platform/win/InputInjector.h"
+#include "platform/win/MonitorInput.h"
 #include "platform/win/Screens.h"
 #include "sync/SyncPlan.h"
 #include "transfer/BulkHub.h"
@@ -15,6 +16,7 @@
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QJSEngine>
+#include <QKeySequence>
 #include <QLocale>
 #include <QNetworkInterface>
 #include <QScreen>
@@ -65,6 +67,12 @@ AppController::AppController(const QString &dataDir, const QString &profile, QOb
     m_listenPort = m_settings.value("listenPort", kDefaultPort).toInt();
     m_slaveKey = m_settings.value("slaveKey").toString();
     m_slaves.load(m_settings);
+    m_monitorShortcut = m_settings.value("monitorShortcut", "Ctrl+Alt+F10").toString();
+    m_ownMonitorInput = m_settings.value("ownMonitorInput").toInt();
+    m_monitorPool.setMaxThreadCount(1);
+    m_screenTimer.setSingleShot(true);
+    m_screenTimer.setInterval(2000);
+    connect(&m_screenTimer, &QTimer::timeout, this, &AppController::refreshScreens);
 
     // Monitors can be plugged in, removed or rearranged while the app runs.
     m_monitors = Screens::monitors();
@@ -150,6 +158,7 @@ AppController::~AppController()
     m_netThread.wait();
     m_bulkThread.quit();
     m_bulkThread.wait();
+    m_monitorPool.waitForDone();
     s_instance = nullptr;
 }
 
@@ -174,6 +183,8 @@ void AppController::setRole(Role role)
 void AppController::stopRole()
 {
     QMetaObject::invokeMethod(m_bulk, &BulkHub::disconnectAll);
+    if (m_shownSlave != 0)
+        returnMonitor();
     if (m_hub) {
         m_hub->disconnect(this);
         m_hub->disconnect(m_capture);
@@ -252,13 +263,18 @@ void AppController::applyRole()
             } else {
                 QMetaObject::invokeMethod(m_bulk, [bulk = m_bulk, id] { bulk->disconnectPeer(id); });
             }
+            // The keyboard and mouse are back on this PC already; the monitor follows.
+            if (!connected && id == m_shownSlave)
+                returnMonitor();
         });
+        connect(m_capture, &InputCapture::monitorShortcut, this, &AppController::toggleMonitor);
         connect(m_capture, &InputCapture::activeChanged, this, [this](int slaveId) {
             m_activeSlave = slaveId;
             emit activeSlaveChanged();
             updateSummary();
         });
         applyLayout();
+        applyShortcut();
         applyMaster();
     } else if (m_role == Slave) {
         m_slave = new SlaveSession;
@@ -344,7 +360,8 @@ void AppController::setSharing(bool sharing)
     emit sharingChanged();
 }
 
-int AppController::saveSlave(int id, const QString &name, const QString &address, int port, const QString &key)
+int AppController::saveSlave(int id, const QString &name, const QString &address, int port, const QString &key,
+                             bool sharesMonitor, int monitorInput)
 {
     SlaveEntry entry;
     if (const SlaveEntry *existing = m_slaves.find(id))
@@ -353,15 +370,28 @@ int AppController::saveSlave(int id, const QString &name, const QString &address
     entry.address = address.trimmed();
     entry.port = quint16(port);
     entry.key = key;
+    entry.sharesMonitor = sharesMonitor;
+    entry.monitorInput = monitorInput;
     if (entry.id == 0) {
         // A new slave starts to the right of everything; drag it in the layout view to move it.
         const QRect bounds = layoutBounds();
         entry.position = QPoint(bounds.x() + bounds.width(), m_monitors.value(0).y());
         entry.id = m_slaves.add(entry);
-        normalizeLayout();
     } else {
         m_slaves.update(entry);
     }
+    // The monitor is shared with one slave at most: the last one it was turned on for.
+    const QList<SlaveEntry> entries = m_slaves.entries();
+    for (SlaveEntry other : entries) {
+        if (sharesMonitor && other.sharesMonitor && other.id != entry.id) {
+            other.sharesMonitor = false;
+            m_slaves.update(other);
+        }
+    }
+    const SlaveEntry *sharing = m_slaves.sharingMonitor();
+    if (m_shownSlave != 0 && (!sharing || sharing->id != m_shownSlave))
+        returnMonitor();
+    normalizeLayout();
     m_slaves.save(m_settings);
     refreshSyncPeers(); // its name may have changed
     applyLayout();
@@ -396,8 +426,10 @@ QRect AppController::layoutBounds() const
     QRect bounds;
     for (const QRect &monitor : m_monitors)
         bounds |= monitor;
-    for (const SlaveEntry &entry : m_slaves.entries())
-        bounds |= QRect(entry.position, entry.screen);
+    for (const SlaveEntry &entry : m_slaves.entries()) {
+        if (!entry.sharesMonitor)
+            bounds |= QRect(entry.position, entry.screen);
+    }
     return bounds;
 }
 
@@ -408,7 +440,7 @@ void AppController::moveSlave(int id, int x, int y)
         return;
     QList<QRect> others = m_monitors;
     for (const SlaveEntry &entry : m_slaves.entries()) {
-        if (entry.id != id)
+        if (entry.id != id && !entry.sharesMonitor)
             others.append(QRect(entry.position, entry.screen));
     }
     SlaveEntry entry = *existing;
@@ -420,6 +452,10 @@ void AppController::moveSlave(int id, int x, int y)
 
 void AppController::refreshScreens()
 {
+    // While the shared monitor shows a slave, and for a moment after it comes back, Windows may
+    // report this PC's display as gone or smaller. The layout must not follow that.
+    if (m_shownSlave != 0 || m_screenTimer.isActive())
+        return;
     m_monitors = Screens::monitors();
     if (m_slave) {
         const QSize screen = Screens::desktop().size();
@@ -437,6 +473,8 @@ void AppController::normalizeLayout()
     bool changed = false;
     const QList<SlaveEntry> entries = m_slaves.entries();
     for (SlaveEntry entry : entries) {
+        if (entry.sharesMonitor)
+            continue; // it keeps its old place for when it no longer does
         const QPoint position = snapToEdge(entry.screen, entry.position, placed);
         if (position != entry.position) {
             entry.position = position;
@@ -454,11 +492,106 @@ void AppController::applyLayout()
     if (m_capture) {
         Layout layout;
         layout.monitors = m_monitors;
-        for (const SlaveEntry &entry : m_slaves.entries())
-            layout.slaves.append(SlaveScreen{ entry.id, QRect(entry.position, entry.screen) });
+        // Windows puts the main display at 0,0.
+        const QRect mainDisplay = m_monitors.value(layout.monitorAt(QPoint(0, 0)));
+        for (const SlaveEntry &entry : m_slaves.entries()) {
+            if (!entry.sharesMonitor)
+                layout.slaves.append(SlaveScreen{ entry.id, QRect(entry.position, entry.screen) });
+            else if (mainDisplay.isValid())
+                layout.slaves.append(SlaveScreen{ entry.id, mainDisplay, true, entry.screen });
+        }
         m_capture->setLayout(layout);
     }
     emit layoutChanged();
+}
+
+QString AppController::sharedSlaveName() const
+{
+    const SlaveEntry *entry = m_slaves.sharingMonitor();
+    return entry ? entry->name : QString();
+}
+
+QString AppController::monitorShortcut() const
+{
+    QString text = m_monitorShortcut;
+    return text.replace("Meta", "Win"); // Qt's name for that key
+}
+
+bool AppController::recordMonitorShortcut(int key, int modifiers)
+{
+    const QString text = QKeySequence(modifiers | key).toString(QKeySequence::PortableText);
+    if (!Shortcut::parse(text))
+        return false;
+    m_monitorShortcut = text;
+    m_settings.setValue("monitorShortcut", text);
+    applyShortcut();
+    emit monitorShortcutChanged();
+    return true;
+}
+
+void AppController::applyShortcut()
+{
+    if (m_capture)
+        m_capture->setShortcut(Shortcut::parse(m_monitorShortcut).value_or(Shortcut()));
+}
+
+// Switches the shared monitor to the other PC. The keyboard and mouse follow once it has
+// accepted, so they never go to a PC the user cannot see.
+void AppController::toggleMonitor()
+{
+    const SlaveEntry *entry = m_slaves.sharingMonitor();
+    if (!entry || m_switchingMonitor)
+        return;
+    m_switchingMonitor = true;
+    m_monitorPool.start([this, id = entry->id, slaveInput = entry->monitorInput, knownInput = m_ownMonitorInput,
+                         slaveShown = m_shownSlave != 0] {
+        // Its own buttons may have switched the monitor meanwhile, so ask it what it shows.
+        const std::optional<int> input = MonitorInput::current();
+        const bool toSlave = input ? *input != slaveInput : !slaveShown;
+        const int ownInput = toSlave && input ? *input : knownInput;
+        // Without this PC's own input there would be no way back.
+        const bool ok = ownInput != 0 && MonitorInput::set(toSlave ? slaveInput : ownInput);
+        QMetaObject::invokeMethod(this, [this, target = toSlave ? id : 0, ownInput, ok] {
+            onMonitorSwitched(target, ownInput, ok);
+        });
+    });
+}
+
+void AppController::onMonitorSwitched(int slaveId, int ownInput, bool ok)
+{
+    m_switchingMonitor = false;
+    if (!ok) {
+        emit monitorSwitchFailed(tr("The monitor did not switch. Check that DDC/CI is turned on in its menu."));
+        return;
+    }
+    m_ownMonitorInput = ownInput;
+    m_settings.setValue("ownMonitorInput", ownInput);
+    setShownSlave(slaveId);
+    const SlaveEntry *entry = m_slaves.find(slaveId);
+    if (slaveId != 0 && (!entry || entry->status.state != SlaveStatus::Connected))
+        returnMonitor(); // it went away in the meantime
+    else if (m_capture)
+        m_capture->showSlave(slaveId);
+}
+
+// The slave on the shared monitor is gone, so the monitor goes back to this PC.
+void AppController::returnMonitor()
+{
+    m_monitorPool.start([this, ownInput = m_ownMonitorInput] {
+        if (!MonitorInput::set(ownInput)) {
+            QMetaObject::invokeMethod(this, [this] {
+                emit monitorSwitchFailed(tr("The monitor did not switch back to this PC. Use the monitor's own buttons."));
+            });
+        }
+    });
+    setShownSlave(0);
+}
+
+void AppController::setShownSlave(int slaveId)
+{
+    if (slaveId == 0 && m_shownSlave != 0)
+        m_screenTimer.start();
+    m_shownSlave = slaveId;
 }
 
 QVariantMap AppController::slaveDetails(int id) const
@@ -466,7 +599,8 @@ QVariantMap AppController::slaveDetails(int id) const
     const SlaveEntry *entry = m_slaves.find(id);
     if (!entry)
         return {};
-    return { { "name", entry->name }, { "address", entry->address }, { "port", entry->port }, { "key", entry->key } };
+    return { { "name", entry->name }, { "address", entry->address }, { "port", entry->port }, { "key", entry->key },
+             { "sharesMonitor", entry->sharesMonitor }, { "monitorInput", entry->monitorInput } };
 }
 
 void AppController::test(const QString &address, int port, const QString &key)

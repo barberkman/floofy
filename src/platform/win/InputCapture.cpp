@@ -85,6 +85,14 @@ struct InputCapture::Platform
         self->finish(decision, before);
         return decision.swallow ? 1 : CallNextHookEx(nullptr, code, wParam, lParam);
     }
+
+    // The lock screen or a UAC prompt came up or went away. The hooks see nothing there, so keys
+    // held on the way in may have been released unnoticed: Win+L would leave Win held forever.
+    static void CALLBACK desktopSwitched(HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD, DWORD)
+    {
+        std::lock_guard<std::mutex> lock(s_instance->m_mutex);
+        s_instance->m_logic.resetInput();
+    }
 };
 
 InputCapture::InputCapture(OutQueue *queue, std::function<void()> wake, QObject *parent)
@@ -129,6 +137,9 @@ void InputCapture::run()
         mouseHook = keyboardHook = nullptr;
     };
 
+    const HWINEVENTHOOK desktopHook = SetWinEventHook(EVENT_SYSTEM_DESKTOPSWITCH, EVENT_SYSTEM_DESKTOPSWITCH, nullptr,
+                                                      Platform::desktopSwitched, 0, 0, WINEVENT_OUTOFCONTEXT);
+
     // The hook callbacks are delivered through this loop.
     MSG message;
     while (GetMessage(&message, nullptr, 0, 0) > 0) {
@@ -141,6 +152,7 @@ void InputCapture::run()
         }
     }
     remove();
+    UnhookWinEvent(desktopHook);
 }
 
 void InputCapture::finish(const Decision &decision, int before)
@@ -157,6 +169,8 @@ void InputCapture::finish(const Decision &decision, int before)
     }
     if (after != before)
         emit activeChanged(after);
+    if (decision.switchMonitor)
+        emit monitorShortcut();
 }
 
 void InputCapture::setLayout(const Layout &layout)
@@ -167,6 +181,24 @@ void InputCapture::setLayout(const Layout &layout)
         std::lock_guard<std::mutex> lock(m_mutex);
         before = m_logic.active();
         decision = m_logic.setLayout(layout);
+    }
+    finish(decision, before);
+}
+
+void InputCapture::setShortcut(const Shortcut &shortcut)
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_logic.setShortcut(shortcut);
+}
+
+void InputCapture::showSlave(int slaveId)
+{
+    Decision decision;
+    int before = 0;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        before = m_logic.active();
+        decision = m_logic.show(slaveId, cursorPosition());
     }
     finish(decision, before);
 }

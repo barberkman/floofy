@@ -27,8 +27,13 @@ public:
     // All thread-safe.
     void setLayout(const floofy::Layout &layout);
     void setConnected(int slaveId, bool connected);
+    void setShortcut(const floofy::Shortcut &shortcut);
+    // The shared monitor now shows this slave, or this PC (0): control goes there.
+    void showSlave(int slaveId);
 
 signals:
+    // The shortcut that switches the shared monitor was pressed. Emitted from the hook thread.
+    void monitorShortcut();
     // Which PC has the keyboard and mouse now; 0 is this one. Emitted from the hook thread.
     void activeChanged(int slaveId);
 

@@ -7,7 +7,7 @@ using namespace floofy;
 
 namespace {
 
-constexpr quint32 kCtrl = 0xA2, kKeyA = 0x41;
+constexpr quint32 kCtrl = 0xA2, kAlt = 0xA4, kRightAlt = 0xA5, kKeyA = 0x41, kF10 = 0x79;
 constexpr quint32 kScanA = 0x1E;
 
 // Master monitor at the origin, slave 1 to its right, slave 2 right of slave 1.
@@ -38,6 +38,31 @@ struct Setup
     // A mouse movement while a slave has control and the master's cursor is parked.
     Decision moveBy(int dx, int dy) { return logic.mouseMove(park + QPoint(dx, dy), park); }
 
+    Decision press(quint32 vk, quint32 scan = 0) { return logic.key(vk, scan, false, true); }
+    Decision release(quint32 vk, quint32 scan = 0) { return logic.key(vk, scan, false, false); }
+};
+
+// Slave 2 shares the master's monitor, slave 1 stands to the left of it.
+struct SharedSetup
+{
+    std::vector<OutEvent> events;
+    SwitchLogic logic{ [this](const OutEvent &event) { events.push_back(event); } };
+    const QPoint park{ 2559, 1439 };
+    const QPoint cursor{ 100, 700 }; // the master's, while it has control
+
+    explicit SharedSetup(const QSize &size = QSize(2560, 1440))
+    {
+        const QRect monitor(0, 0, 2560, 1440);
+        Layout layout;
+        layout.monitors = { monitor };
+        layout.slaves = { { 1, QRect(-1920, 135, 1920, 1200) }, { 2, monitor, true, size } };
+        logic.setLayout(layout);
+        logic.setConnected(1, true);
+        logic.setConnected(2, true);
+        logic.setShortcut({ kF10, true, true });
+    }
+
+    Decision moveBy(int dx, int dy) { return logic.mouseMove(park + QPoint(dx, dy), park); }
     Decision press(quint32 vk, quint32 scan = 0) { return logic.key(vk, scan, false, true); }
     Decision release(quint32 vk, quint32 scan = 0) { return logic.key(vk, scan, false, false); }
 };
@@ -272,6 +297,189 @@ private slots:
         decision = t.logic.setLayout(withoutSlave1);
         QVERIFY(decision.warp);
         QCOMPARE(t.logic.active(), 0);
+    }
+
+    void theShortcutAsksForTheSwitchOnce()
+    {
+        SharedSetup s;
+        QVERIFY(!s.press(kCtrl).swallow);
+        QVERIFY(!s.press(kAlt).swallow);
+        const Decision decision = s.press(kF10);
+        QVERIFY(decision.swallow);
+        QVERIFY(decision.switchMonitor);
+        QCOMPARE(s.logic.active(), 0); // control moves with show(), once the monitor has switched
+
+        // Held down it repeats; neither that nor the release reaches anyone.
+        const Decision repeated = s.press(kF10);
+        QVERIFY(repeated.swallow);
+        QVERIFY(!repeated.switchMonitor);
+        s.logic.show(2, s.cursor);
+        s.events.clear();
+        QVERIFY(s.release(kF10).swallow);
+        QVERIFY(s.events.empty());
+
+        // The master got the modifiers, so it gets their releases.
+        QVERIFY(!s.release(kAlt).swallow);
+        QVERIFY(!s.release(kCtrl).swallow);
+        QVERIFY(s.events.empty());
+    }
+
+    void theShortcutWorksWhileASlaveHasControl()
+    {
+        SharedSetup s;
+        s.logic.show(2, s.cursor);
+        s.press(kCtrl);
+        s.press(kAlt);
+        s.events.clear();
+        QVERIFY(s.press(kF10).switchMonitor);
+        QVERIFY(s.events.empty()); // the slave does not see the key
+        // Again, with the modifiers still held.
+        s.release(kF10);
+        QVERIFY(s.press(kF10).switchMonitor);
+    }
+
+    void otherCombinationsAreNotTheShortcut()
+    {
+        SharedSetup s;
+        QVERIFY(!s.press(kF10).swallow); // no modifiers
+        s.release(kF10);
+        s.press(kCtrl);
+        QVERIFY(!s.press(kF10).swallow); // only one of them
+        s.release(kF10);
+        s.press(kAlt);
+        s.press(0xA0); // and Shift
+        QVERIFY(!s.press(kF10).swallow);
+        s.release(kF10);
+        s.release(0xA0);
+        QVERIFY(s.press(kF10).switchMonitor);
+
+        // AltGr looks like Ctrl+Alt but types characters.
+        SharedSetup t;
+        t.press(kCtrl, 0x21D);
+        t.press(kRightAlt, 0x38);
+        QVERIFY(!t.press(kF10).swallow);
+    }
+
+    void theShortcutPassesThroughWithoutASharedSlave()
+    {
+        SharedSetup s;
+        s.logic.setConnected(2, false);
+        s.press(kCtrl);
+        s.press(kAlt);
+        QVERIFY(!s.press(kF10).swallow);
+
+        Setup t; // no slave shares the monitor
+        t.logic.setShortcut({ kF10, true, true });
+        t.press(kCtrl);
+        t.press(kAlt);
+        QVERIFY(!t.press(kF10).swallow);
+    }
+
+    void forgottenModifiersDoNotCount()
+    {
+        SharedSetup s;
+        s.press(kCtrl);
+        s.press(kAlt);
+        s.logic.resetInput(); // e.g. released on the lock screen, where the hook sees nothing
+        QVERIFY(!s.press(kF10).swallow);
+    }
+
+    void showingTheSharedSlaveMovesControl()
+    {
+        SharedSetup s;
+        Decision decision = s.logic.show(2, s.cursor);
+        QVERIFY(decision.warp);
+        QCOMPARE(decision.warpTo, s.park);
+        QCOMPARE(s.logic.active(), 2);
+        QCOMPARE(s.events.size(), std::size_t(1));
+        QCOMPARE(s.events[0].type, OutEvent::Enter);
+        QCOMPARE(s.events[0].target, 2);
+        QCOMPARE(QPoint(s.events[0].x, s.events[0].y), QRect(0, 0, 2560, 1440).center());
+
+        decision = s.logic.show(0, s.park);
+        QVERIFY(decision.warp);
+        QCOMPARE(decision.warpTo, s.cursor);
+        QCOMPARE(s.logic.active(), 0);
+        QCOMPARE(s.events.back().type, OutEvent::Leave);
+        QCOMPARE(s.events.back().target, 2);
+    }
+
+    void showingFromTheNeighbourTakesControlFromIt()
+    {
+        SharedSetup s;
+        s.logic.mouseMove(QPoint(-5, 700), QPoint(0, 700));
+        QCOMPARE(s.logic.active(), 1);
+        s.events.clear();
+        QVERIFY(!s.logic.show(2, s.park).warp); // the master's cursor stays parked
+        QCOMPARE(s.logic.active(), 2);
+        QCOMPARE(s.events.size(), std::size_t(2));
+        QCOMPARE(s.events[0].type, OutEvent::Leave);
+        QCOMPARE(s.events[0].target, 1);
+        QCOMPARE(s.events[1].type, OutEvent::Enter);
+        QCOMPARE(s.events[1].target, 2);
+
+        // And back to the master from the neighbour.
+        s.moveBy(-2000, 0);
+        QCOMPARE(s.logic.active(), 1);
+        QVERIFY(s.logic.show(0, s.park).warp);
+        QCOMPARE(s.logic.active(), 0);
+    }
+
+    void theNeighboursEdgeLeadsToTheShownPc()
+    {
+        // The master is shown: the shared slave cannot be reached by crossing.
+        SharedSetup s;
+        s.logic.mouseMove(QPoint(-5, 700), QPoint(0, 700));
+        QCOMPARE(s.logic.active(), 1);
+        QVERIFY(s.moveBy(20, 0).warp);
+        QCOMPARE(s.logic.active(), 0);
+
+        // The slave is shown: the same edge, both ways, belongs to it.
+        s.logic.show(2, s.cursor);
+        s.moveBy(-1300, 0);
+        QCOMPARE(s.logic.active(), 1);
+        QVERIFY(!s.moveBy(50, 0).warp);
+        QCOMPARE(s.logic.active(), 2);
+        QCOMPARE(s.events.back().type, OutEvent::Enter);
+        QCOMPARE(s.events.back().target, 2);
+
+        // Losing the neighbour leaves control on the master, whose monitor shows the slave:
+        // the next move goes to the slave.
+        s.moveBy(-1300, 0);
+        QCOMPARE(s.logic.active(), 1);
+        s.logic.setConnected(1, false);
+        QCOMPARE(s.logic.active(), 0);
+        s.logic.mouseMove(s.cursor + QPoint(1, 0), s.cursor);
+        QCOMPARE(s.logic.active(), 2);
+    }
+
+    void losingTheShownSlaveReturnsControl()
+    {
+        SharedSetup s;
+        s.logic.show(2, s.cursor);
+        const Decision decision = s.logic.setConnected(2, false);
+        QVERIFY(decision.warp);
+        QCOMPARE(s.logic.active(), 0);
+
+        // Connected again it is not shown, so ordinary moves stay on the master.
+        s.logic.setConnected(2, true);
+        QVERIFY(!s.logic.mouseMove(QPoint(200, 700), QPoint(190, 700)).swallow);
+        QCOMPARE(s.logic.active(), 0);
+
+        // A slave that is not connected cannot be shown.
+        s.logic.setConnected(2, false);
+        s.logic.show(2, s.cursor);
+        QCOMPARE(s.logic.active(), 0);
+    }
+
+    void aSharedSlaveMayHaveAnotherResolution()
+    {
+        SharedSetup s(QSize(1280, 720));
+        s.logic.show(2, s.cursor);
+        s.moveBy(5000, 5000);
+        QCOMPARE(s.logic.active(), 2);
+        QCOMPARE(s.events.back().x, 1279);
+        QCOMPARE(s.events.back().y, 719);
     }
 };
 

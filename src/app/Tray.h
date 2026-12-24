@@ -21,6 +21,7 @@ public:
     // detail goes in the tooltip, e.g. the name of the slave being controlled.
     void setState(State state, const QString &detail = QString());
     void showWindow();
+    void showWarning(const QString &text); // as a Windows notification
 
     static QIcon icon(State state);
 

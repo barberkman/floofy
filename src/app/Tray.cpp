@@ -35,6 +35,11 @@ void Tray::setState(State state, const QString &detail)
     m_tray.setToolTip(tip);
 }
 
+void Tray::showWarning(const QString &text)
+{
+    m_tray.showMessage("Floofy", text, QSystemTrayIcon::Warning);
+}
+
 // Drawn at runtime, so the app ships no image files: a rounded square with an "F",
 // grey when idle, blue when connected, orange while the keyboard and mouse are on a slave.
 QIcon Tray::icon(State state)

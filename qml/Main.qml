@@ -19,7 +19,7 @@ T.ApplicationWindow {
     width: 940
     height: 700
     minimumWidth: 760
-    minimumHeight: 580 // the tallest dialog, "Edit synced folder", fits
+    minimumHeight: 640 // the tallest dialog, "Edit slave", fits
     visible: true
     title: qsTr("Floofy")
     color: Theme.color.bgCanvas

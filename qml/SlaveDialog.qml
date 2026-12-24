@@ -21,6 +21,8 @@ BDialog {
         addressField.text = details.address ?? ""
         portField.text = details.port ?? "47600"
         keyField.text = details.key ?? ""
+        sharesSwitch.checked = details.sharesMonitor ?? false
+        inputBox.currentIndex = inputBox.indexOfValue(details.monitorInput ?? 17)
         testMessage = ""
         open()
     }
@@ -31,7 +33,8 @@ BDialog {
     rejectText: qsTr("Cancel")
     acceptEnabled: valid
     onOpened: nameField.forceActiveFocus()
-    onAccepted: App.saveSlave(slaveId, nameField.text, addressField.text, parseInt(portField.text), keyField.text)
+    onAccepted: App.saveSlave(slaveId, nameField.text, addressField.text, parseInt(portField.text), keyField.text,
+                              sharesSwitch.checked, inputBox.currentValue)
 
     Connections {
         target: App
@@ -90,6 +93,51 @@ BDialog {
 
             BTextField {
                 id: keyField
+            }
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: Theme.space.md
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: Theme.space.xxs
+
+                BText {
+                    text: qsTr("Shares this PC's monitor")
+                    variant: "subheadline"
+                }
+                BText {
+                    Layout.fillWidth: true
+                    text: qsTr("Both are plugged into this PC's main display. A shortcut switches it, the keyboard and the mouse.")
+                    variant: "footnote"
+                    color: Theme.color.labelSecondary
+                    wrapMode: Text.WordWrap
+                }
+            }
+            BSwitch {
+                id: sharesSwitch
+                Accessible.name: qsTr("Shares this PC's monitor")
+            }
+        }
+
+        BFormField {
+            Layout.fillWidth: true
+            visible: sharesSwitch.checked
+            label: qsTr("The slave's input on the monitor")
+
+            BComboBox {
+                id: inputBox
+                // The values are the input codes of the MCCS standard.
+                model: [
+                    { name: qsTr("DisplayPort 1"), code: 15 },
+                    { name: qsTr("DisplayPort 2"), code: 16 },
+                    { name: qsTr("HDMI 1"), code: 17 },
+                    { name: qsTr("HDMI 2"), code: 18 }
+                ]
+                textRole: "name"
+                valueRole: "code"
             }
         }
 

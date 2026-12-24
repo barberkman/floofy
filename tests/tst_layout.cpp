@@ -23,8 +23,6 @@ private slots:
         QCOMPARE(layout.monitorAt(QPoint(1919, 1079)), 0);
         QCOMPARE(layout.monitorAt(QPoint(1920, 500)), 1);
         QCOMPARE(layout.monitorAt(QPoint(1920, 1050)), -1); // below the shorter monitor
-        QCOMPARE(layout.slaveAt(QPoint(-1, 10))->id, 7);
-        QVERIFY(!layout.slaveAt(QPoint(0, 10)));
         QCOMPARE(layout.slave(7)->rect.x(), -1920);
         QVERIFY(!layout.slave(8));
     }

@@ -2,6 +2,7 @@
 
 #include "Layout.h"
 #include "OutQueue.h"
+#include "Shortcut.h"
 
 #include <QHash>
 #include <QSet>
@@ -16,6 +17,7 @@ struct Decision
     bool swallow = false; // keep it from the master's own applications
     bool warp = false;    // move the master's cursor to warpTo
     QPoint warpTo;
+    bool switchMonitor = false; // the shortcut that switches the shared monitor was pressed
 };
 
 // Decides, for every keyboard and mouse event on the master, whether it belongs to the master
@@ -31,6 +33,10 @@ public:
     // These return a warp when the change takes control away from the active slave.
     Decision setLayout(const Layout &layout);
     Decision setConnected(int slaveId, bool connected);
+    // The shared monitor now shows this slave, or the master (0). Control goes there too.
+    // cursor: where the master's cursor is.
+    Decision show(int slaveId, const QPoint &cursor);
+    void setShortcut(const Shortcut &shortcut) { m_shortcut = shortcut; }
     // Forget held keys and buttons, e.g. when the hooks are installed again.
     void resetInput();
 
@@ -48,6 +54,8 @@ private:
     Decision enterFromMaster(const SlaveScreen &slave, const QPoint &at, const QPoint &cursor);
     void enterSlave(const SlaveScreen &slave, const QPoint &at);
     void leaveSlave();
+    void trackModifier(quint32 vk, quint32 scan, bool down);
+    bool isShortcut(quint32 vk) const;
     OutEvent mouseEvent(OutEvent::Type type) const;
 
     Sink m_sink;
@@ -55,12 +63,15 @@ private:
     QSet<int> m_connected;
 
     int m_active = 0;
+    int m_shown = 0;      // the slave the shared monitor shows; always connected
     QPoint m_cursor;      // the virtual cursor while a slave is active, in layout coordinates
     QPoint m_returnPoint; // where the master's cursor was when control left it
 
     quint8 m_buttons = 0;         // physical mouse buttons held
     int m_buttonOwners[8] = {};   // which PC got each button's press
     QHash<quint32, int> m_keyOwners; // which PC got each held key's press
+    Shortcut m_shortcut;
+    quint32 m_modifiers = 0; // physical modifier keys held, one bit each
 };
 
 } // namespace floofy

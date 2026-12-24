@@ -81,6 +81,7 @@ QVariant SlaveListModel::data(const QModelIndex &index, int role) const
     case ScreenYRole: return entry.position.y();
     case ScreenWidthRole: return entry.screen.width();
     case ScreenHeightRole: return entry.screen.height();
+    case SharesMonitorRole: return entry.sharesMonitor;
     }
     return QVariant();
 }
@@ -99,6 +100,7 @@ QHash<int, QByteArray> SlaveListModel::roleNames() const
         { ScreenYRole, "screenY" },
         { ScreenWidthRole, "screenWidth" },
         { ScreenHeightRole, "screenHeight" },
+        { SharesMonitorRole, "sharesMonitor" },
     };
 }
 
@@ -114,6 +116,15 @@ const SlaveEntry *SlaveListModel::find(int id) const
 {
     const int row = rowOf(id);
     return row >= 0 ? &m_entries[row] : nullptr;
+}
+
+const SlaveEntry *SlaveListModel::sharingMonitor() const
+{
+    for (const SlaveEntry &entry : m_entries) {
+        if (entry.sharesMonitor)
+            return &entry;
+    }
+    return nullptr;
 }
 
 int SlaveListModel::rowOf(int id) const
@@ -140,6 +151,8 @@ void SlaveListModel::load(QSettings &settings)
         entry.key = settings.value("key").toString();
         entry.position = settings.value("position").toPoint();
         entry.screen = settings.value("screen", entry.screen).toSize();
+        entry.sharesMonitor = settings.value("sharesMonitor").toBool();
+        entry.monitorInput = settings.value("monitorInput", entry.monitorInput).toInt();
         m_entries.append(entry);
         m_nextId = qMax(m_nextId, entry.id + 1);
     }
@@ -162,6 +175,8 @@ void SlaveListModel::save(QSettings &settings) const
         settings.setValue("key", entry.key);
         settings.setValue("position", entry.position);
         settings.setValue("screen", entry.screen);
+        settings.setValue("sharesMonitor", entry.sharesMonitor);
+        settings.setValue("monitorInput", entry.monitorInput);
     }
     settings.endArray();
 }

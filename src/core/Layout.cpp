@@ -11,15 +11,6 @@ const SlaveScreen *Layout::slave(int id) const
     return nullptr;
 }
 
-const SlaveScreen *Layout::slaveAt(const QPoint &point) const
-{
-    for (const SlaveScreen &s : slaves) {
-        if (s.rect.contains(point))
-            return &s;
-    }
-    return nullptr;
-}
-
 int Layout::monitorAt(const QPoint &point) const
 {
     for (int i = 0; i < monitors.size(); ++i) {

@@ -33,6 +33,7 @@ qt_add_library(floofy_core STATIC
     src/core/MouseChannel.h src/core/MouseChannel.cpp
     src/core/OutQueue.h
     src/core/Layout.h src/core/Layout.cpp
+    src/core/Shortcut.h src/core/Shortcut.cpp
     src/core/SwitchLogic.h src/core/SwitchLogic.cpp
     src/core/Clock.h
     src/net/Types.h
@@ -88,12 +89,13 @@ qt_add_qml_module(Floofy
         src/app/Tray.h src/app/Tray.cpp
 )
 
-# The only Windows-specific code: hooks, injected input and monitor geometry.
+# The only Windows-specific code: hooks, injected input, monitor geometry and monitor input.
 target_sources(Floofy PRIVATE
     src/platform/win/Activation.h src/platform/win/Activation.cpp
     src/platform/win/FolderWatcher.h src/platform/win/FolderWatcher.cpp
     src/platform/win/InputCapture.h src/platform/win/InputCapture.cpp
     src/platform/win/InputInjector.h src/platform/win/InputInjector.cpp
+    src/platform/win/MonitorInput.h src/platform/win/MonitorInput.cpp
     src/platform/win/Screens.h src/platform/win/Screens.cpp
 )
 
@@ -105,6 +107,7 @@ target_link_libraries(Floofy PRIVATE
     Qt6::Widgets
     BitesDesignSystemplugin
     user32
+    dxva2
 )
 
 # Qt DLLs for F5 in Visual Studio.
@@ -181,6 +184,7 @@ foreach(test_name
         tst_mousechannel
         tst_outqueue
         tst_layout
+        tst_shortcut
         tst_switchlogic
         tst_syncplan
         tst_session)

@@ -11,17 +11,20 @@ struct SlaveScreen
 {
     int id = 0;
     QRect rect; // where the slave's screen sits, in the master's coordinate space
+    // The slave is another input of the master's main display, so its rect is that display's.
+    bool shared = false;
+    QSize size; // only when shared: the slave's own resolution, which may differ from the rect's
 };
 
 // The master's monitors and each slave's screen in one coordinate space (physical pixels),
-// like Windows display settings. The cursor can cross wherever two rectangles touch.
+// like Windows display settings. The cursor can cross wherever two rectangles touch. Only a
+// shared slave overlaps a monitor.
 struct Layout
 {
     QList<QRect> monitors;
     QList<SlaveScreen> slaves;
 
     const SlaveScreen *slave(int id) const;
-    const SlaveScreen *slaveAt(const QPoint &point) const;
     int monitorAt(const QPoint &point) const; // index, or -1
 };
 
