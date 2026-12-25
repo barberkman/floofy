@@ -22,11 +22,18 @@ public:
     void setState(State state, const QString &detail = QString());
     void showWindow();
     void showWarning(const QString &text); // as a Windows notification
+    // The menu gets an entry for each of these slaves (id and name) to open its screen.
+    void setRemoteDesktops(const QList<QPair<int, QString>> &slaves);
 
     static QIcon icon(State state);
+
+signals:
+    void remoteDesktopRequested(int slaveId);
 
 private:
     QPointer<QWindow> m_window;
     QSystemTrayIcon m_tray;
     QMenu m_menu;
+    QAction *m_separator; // the remote desktops go above it
+    QList<QAction *> m_remoteDesktops;
 };

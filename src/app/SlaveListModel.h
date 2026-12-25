@@ -7,6 +7,13 @@
 #include <QSettings>
 #include <QtQml/qqmlregistration.h>
 
+// How the user works with a slave; also the order of the choices in SlaveDialog.qml.
+enum class Connection {
+    Beside,        // it has a screen of its own next to this PC's; the cursor crosses over
+    MonitorSwitch, // it is another input of this PC's main display; a shortcut switches
+    RemoteDesktop, // its screen is shown in a window here
+};
+
 // A slave as the master knows it: what the user typed, where it sits in the layout, and how
 // its connection is doing.
 struct SlaveEntry
@@ -18,8 +25,9 @@ struct SlaveEntry
     QString key; // the passphrase as typed
     QPoint position;            // top-left of its screen in the layout
     QSize screen{ 1920, 1080 }; // its screen size as last reported
-    bool sharesMonitor = false; // it is another input of this PC's main display, so it has no place of its own
-    int monitorInput = 17;      // which input that is, as the MCCS code: HDMI 1
+    Connection connection = Connection::Beside; // only Beside has a place in the layout
+    int monitorInput = 17; // MonitorSwitch: which input it is, as the MCCS code: HDMI 1
+    bool viewOpen = false; // RemoteDesktop: its window is open; not saved
     floofy::SlaveStatus status;
 };
 
@@ -45,7 +53,9 @@ public:
         ScreenYRole,
         ScreenWidthRole,
         ScreenHeightRole,
-        SharesMonitorRole,
+        BesideRole,        // its connection is Connection::Beside, and so on
+        RemoteDesktopRole,
+        ViewOpenRole,
     };
 
     using QAbstractListModel::QAbstractListModel;

@@ -1,8 +1,11 @@
 #include <QtTest>
 
 #include "WindowsTools.h"
+#include "net/BulkListener.h"
 #include "net/MasterHub.h"
 #include "net/SlaveSession.h"
+#include "net/ViewClient.h"
+#include "net/ViewServer.h"
 #include "sync/SyncPlan.h"
 #include "transfer/BulkHub.h"
 
@@ -27,11 +30,11 @@ struct Slave
     QSignalSpy leave{ &session, &SlaveSession::leave };
     QSignalSpy master{ &session, &SlaveSession::masterChanged };
 
-    explicit Slave(const SecretKey &key, const QSize &screen = QSize(1920, 1080))
+    explicit Slave(const SecretKey &key, const QSize &screen = QSize(1920, 1080), quint16 bulkPort = 0)
     {
         // Port 0 takes a free TCP port, but Windows may have reserved the same number for UDP.
         for (int attempt = 0; attempt < 1000 && session.port() == 0; ++attempt)
-            session.listen(0, key, screen);
+            session.listen(0, key, screen, bulkPort);
     }
 
     SlaveConfig config(int id, const SecretKey &key) const { return { id, "127.0.0.1", session.port(), key }; }
@@ -72,19 +75,30 @@ OutEvent outEvent(OutEvent::Type type, int target, int x = 0, int y = 0)
 }
 
 // The same PCs with their bulk side (clipboard and files) attached.
-struct BulkSlave : Slave
+struct BulkSide
 {
     BulkHub bulk;
+    BulkListener listener;
+
+    explicit BulkSide(const SecretKey &key)
+    {
+        QObject::connect(&listener, &BulkListener::linkReady, &bulk, &BulkHub::adoptLink);
+        listener.listen(0, bulkKey(key));
+    }
+};
+
+// BulkSide comes first: the session tells the master the port it got.
+struct BulkSlave : BulkSide, Slave
+{
     QSignalSpy clipboard{ &bulk, &BulkHub::clipboardReceived };
     QSignalSpy incoming{ &bulk, &BulkHub::incomingStarted };
     QSignalSpy finished{ &bulk, &BulkHub::transferFinished };
     QSignalSpy ready{ &bulk, &BulkHub::peerReadyChanged };
 
     BulkSlave(const SecretKey &key, const QString &receiveFolder)
-        : Slave(key)
+        : BulkSide(key)
+        , Slave(key, QSize(1920, 1080), listener.port())
     {
-        session.setBulkThread(QThread::currentThread());
-        QObject::connect(&session, &SlaveSession::bulkLinkReady, &bulk, &BulkHub::adoptLink);
         bulk.setReceiveFolder(receiveFolder);
     }
 };
@@ -104,9 +118,56 @@ struct BulkMaster : Master
         for (const SlaveConfig &config : configs) {
             if (!QTest::qWaitFor([&] { return status[config.id].state == SlaveStatus::Connected; }))
                 return false;
-            bulk.connectPeer(config.id, config.address, config.port, config.key);
+            bulk.connectPeer(config.id, config.address, status[config.id].bulkPort, bulkKey(config.key));
         }
         return QTest::qWaitFor([&] { return ready.count() == configs.size(); });
+    }
+};
+
+// A slave whose screen is a counter: every request is answered with the next number.
+struct ViewSlave : Slave
+{
+    ViewServer view;
+    QSignalSpy viewing{ &view, &ViewServer::viewingChanged };
+    QList<bool> requests; // keyFrame of each
+    bool answers = true;
+    int frames = 0;
+
+    explicit ViewSlave(const SecretKey &key)
+        : Slave(key)
+    {
+        session.setVideoThread(QThread::currentThread());
+        QObject::connect(&session, &SlaveSession::videoLinkReady, &view, &ViewServer::adopt);
+        QObject::connect(&session, &SlaveSession::masterChanged, &view, [this](bool connected) {
+            if (!connected)
+                view.stop();
+        });
+        QObject::connect(&view, &ViewServer::frameRequested, &view, [this](bool keyFrame) {
+            requests.append(keyFrame);
+            if (answers)
+                send(keyFrame);
+        });
+    }
+
+    void send(bool keyFrame) { view.sendFrame({ keyFrame, 1500, QByteArray::number(++frames) + QByteArray(100000, 'x') }); }
+};
+
+struct View
+{
+    ViewClient client;
+    QSignalSpy connected{ &client, &ViewClient::connectedChanged };
+    QSignalSpy states{ &client, &ViewClient::stateChanged };
+    QSignalSpy cursors{ &client, &ViewClient::cursorChanged };
+    QList<VideoFrame> frames;
+    int goOnUntil = 0; // ask for more until that many have arrived
+
+    View()
+    {
+        QObject::connect(&client, &ViewClient::frame, &client, [this](const VideoFrame &frame) {
+            frames.append(frame);
+            if (frames.size() < goOnUntil)
+                client.next(false);
+        });
     }
 };
 
@@ -421,7 +482,7 @@ private slots:
         QCOMPARE(master.connected.count(), 2);
         QCOMPARE(master.connected[1][1].toBool(), false);
 
-        slave.session.listen(config.port, m_key, QSize(1920, 1080));
+        slave.session.listen(config.port, m_key, QSize(1920, 1080), 0);
         QTRY_COMPARE_WITH_TIMEOUT(master.status[1].state, SlaveStatus::Connected, 10000);
     }
 
@@ -451,6 +512,155 @@ private slots:
         QCOMPARE(master.status[1].state, SlaveStatus::Off);
         QCOMPARE(master.connected.count(), 2);
         QTRY_COMPARE(slave.master.count(), 2);
+    }
+
+    // Whoever holds the bulk key must not get control with it, and the other way round.
+    void theBulkKeyAndTheMainKeyDoNotOpenEachOthersPort()
+    {
+        QTemporaryDir folder;
+        BulkSlave slave(m_key, folder.path());
+
+        Master master;
+        master.hub.setSlaves({ slave.config(1, bulkKey(m_key)) });
+        QTRY_COMPARE(master.status[1].error, ConnectError::KeyMismatch);
+        QCOMPARE(slave.master.count(), 0);
+
+        BulkHub bulk;
+        QSignalSpy ready(&bulk, &BulkHub::peerReadyChanged);
+        bulk.connectPeer(1, "127.0.0.1", slave.listener.port(), m_key);
+        QTest::qWait(500);
+        QCOMPARE(ready.count(), 0);
+        QCOMPARE(slave.ready.count(), 0);
+
+        // The right key on the wrong port gets no bulk connection either.
+        bulk.connectPeer(1, "127.0.0.1", slave.session.port(), m_key);
+        QTest::qWait(500);
+        QCOMPARE(ready.count(), 0);
+        bulk.connectPeer(1, "127.0.0.1", slave.listener.port(), bulkKey(m_key));
+        QTRY_COMPARE(ready.count(), 1);
+        QTRY_COMPARE(slave.ready.count(), 1);
+    }
+
+    void theScreenArrivesFrameByFrame()
+    {
+        ViewSlave slave(m_key);
+        Master master;
+        master.hub.setSlaves({ slave.config(1, m_key) });
+        QTRY_COMPARE(slave.master.count(), 1);
+
+        View view;
+        view.goOnUntil = 50;
+        view.client.connectTo("127.0.0.1", slave.session.port(), m_key);
+        QTRY_COMPARE(view.connected.count(), 1);
+        QTRY_COMPARE(slave.viewing.count(), 1);
+        QTRY_COMPARE(view.frames.size(), 51); // the one more was on its way already
+        for (int i = 0; i < view.frames.size(); ++i) {
+            QCOMPARE(view.frames[i].data.size(), QByteArray::number(i + 1).size() + 100000);
+            QVERIFY(view.frames[i].data.startsWith(QByteArray::number(i + 1) + 'x'));
+            QCOMPARE(view.frames[i].keyFrame, i == 0); // a new view starts with a key frame
+            QCOMPARE(view.frames[i].ageUs, 1500u);
+        }
+
+        slave.view.sendState({ ScreenStatus::Showing, 10, 20, 2560, 1440 });
+        slave.view.sendCursor({ true, 3, 4, "png" });
+        QTRY_COMPARE(view.states.count(), 1);
+        const auto state = view.states[0][0].value<ScreenState>();
+        QCOMPARE(state.status, quint8(ScreenStatus::Showing));
+        QCOMPARE(QRect(state.x, state.y, state.width, state.height), QRect(10, 20, 2560, 1440));
+        QTRY_COMPARE(view.cursors.count(), 1);
+        const auto cursor = view.cursors[0][0].value<CursorShape>();
+        QCOMPARE(cursor.visible, true);
+        QCOMPARE(QPoint(cursor.hotX, cursor.hotY), QPoint(3, 4));
+        QCOMPARE(cursor.png, QByteArray("png"));
+        QCOMPARE(master.status[1].state, SlaveStatus::Connected);
+    }
+
+    // However slow the network or the master is, no more than two frames are under way.
+    void onlyTwoFramesAreAskedForAhead()
+    {
+        ViewSlave slave(m_key);
+        slave.answers = false;
+        Master master;
+        master.hub.setSlaves({ slave.config(1, m_key) });
+        QTRY_COMPARE(slave.master.count(), 1);
+        View view;
+        view.client.connectTo("127.0.0.1", slave.session.port(), m_key);
+        QTRY_COMPARE(slave.requests.size(), 2);
+        QTest::qWait(200);
+        QCOMPARE(slave.requests, QList<bool>({ true, false }));
+
+        slave.send(true);
+        QTRY_COMPARE(view.frames.size(), 1);
+        QTest::qWait(100);
+        QCOMPARE(slave.requests.size(), 2); // not before the master is done with it
+        view.client.next(false);
+        QTRY_COMPARE(slave.requests.size(), 3);
+
+        // Paused, nothing is asked for; afterwards it catches up, with a key frame if one is due.
+        view.client.setPaused(true);
+        slave.send(false);
+        slave.send(false);
+        QTRY_COMPARE(view.frames.size(), 3);
+        view.client.next(false);
+        view.client.next(true);
+        QTest::qWait(200);
+        QCOMPARE(slave.requests.size(), 3);
+        view.client.setPaused(false);
+        QTRY_COMPARE(slave.requests.size(), 5);
+        QCOMPARE(slave.requests.mid(3), QList<bool>({ true, false }));
+    }
+
+    void losingControlEndsTheView()
+    {
+        ViewSlave slave(m_key);
+        Master master;
+        const SlaveConfig config = slave.config(1, m_key);
+
+        // Without a master in control there is no view, whoever asks.
+        View view;
+        view.client.connectTo("127.0.0.1", config.port, m_key);
+        QTest::qWait(500);
+        QCOMPARE(view.connected.count(), 0);
+
+        // It keeps trying, so it is there as soon as the master is.
+        master.hub.setSlaves({ config });
+        QTRY_COMPARE(slave.master.count(), 1);
+        QTRY_COMPARE(view.connected.count(), 1);
+        QTRY_COMPARE(view.frames.size(), 2);
+
+        master.hub.setSlaves({});
+        QTRY_COMPARE(view.connected.count(), 2);
+        QCOMPARE(view.connected[1][0].toBool(), false);
+        QCOMPARE(slave.view.isViewing(), false);
+
+        // Back again, it starts afresh.
+        slave.requests.clear();
+        master.hub.setSlaves({ config });
+        QTRY_COMPARE_WITH_TIMEOUT(view.connected.count(), 3, 10000);
+        QTRY_COMPARE(slave.requests.size(), 2);
+        QCOMPARE(slave.requests[0], true);
+
+        view.client.stop();
+        QTRY_COMPARE(slave.view.isViewing(), false);
+        QTest::qWait(1500);
+        QCOMPARE(slave.view.isViewing(), false);
+        QCOMPARE(master.status[1].state, SlaveStatus::Connected);
+    }
+
+    void aWrongKeyShowsNothing()
+    {
+        ViewSlave slave(m_key);
+        Master master;
+        master.hub.setSlaves({ slave.config(1, m_key) });
+        QTRY_COMPARE(slave.master.count(), 1);
+        for (const SecretKey &key : { m_otherKey, bulkKey(m_key) }) {
+            View view;
+            view.client.connectTo("127.0.0.1", slave.session.port(), key);
+            QTest::qWait(500);
+            QCOMPARE(view.connected.count(), 0);
+            QCOMPARE(slave.viewing.count(), 0);
+        }
+        QCOMPARE(master.status[1].state, SlaveStatus::Connected);
     }
 
     void theClipboardReachesEveryPc()
@@ -630,6 +840,7 @@ private slots:
         // The slave goes away, and the master only finds out while it announces the file: the
         // message before that is what makes Windows notice.
         slave.session.stop();
+        slave.listener.stop();
         slave.bulk.disconnectAll();
         master.bulk.sendClipboardText("into the void");
         QTest::qSleep(100);

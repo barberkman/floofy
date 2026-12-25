@@ -42,6 +42,7 @@ struct SlaveStatus
     ConnectError error = ConnectError::None; // why the last attempt failed
     QString name;                            // the slave's computer name
     QSize screen;                            // the slave's screen size
+    quint16 bulkPort = 0;                    // where the slave listens for the bulk connection
     double rttMs = 0;                        // last round trip
     double worstRttMs = 0;                   // worst round trip of the last ten seconds
     quint64 lostPackets = 0;                 // mouse datagrams that never arrived
@@ -62,3 +63,6 @@ struct TestResult
 Q_DECLARE_METATYPE(floofy::SlaveConfig)
 Q_DECLARE_METATYPE(floofy::SlaveStatus)
 Q_DECLARE_METATYPE(floofy::TestResult)
+Q_DECLARE_METATYPE(floofy::VideoFrame)
+Q_DECLARE_METATYPE(floofy::ScreenState)
+Q_DECLARE_METATYPE(floofy::CursorShape)

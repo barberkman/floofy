@@ -58,7 +58,7 @@ struct Reader
     }
 };
 
-template <class A> void io(A &a, Hello &m) { a & m.role & m.name & m.width & m.height; }
+template <class A> void io(A &a, Hello &m) { a & m.role & m.name & m.width & m.height & m.bulkPort; }
 template <class A> void io(A &a, Screen &m) { a & m.width & m.height; }
 template <class A> void io(A &a, Ping &m) { a & m.time; }
 template <class A> void io(A &a, Pong &m) { a & m.time & m.lost & m.worstDelayUs; }
@@ -81,6 +81,10 @@ template <class A> void io(A &a, SyncList &m) { a & m.id & m.flags & m.entries &
 template <class A> void io(A &a, SyncNeed &m) { a & m.id & m.held & m.replaces & m.deletes & m.paths; }
 template <class A> void io(A &a, SyncEnd &m) { a & m.id; }
 template <class A> void io(A &a, SyncDone &m) { a & m.id & m.copied & m.deleted & m.failed & m.error; }
+template <class A> void io(A &a, FrameRequest &m) { a & m.keyFrame; }
+template <class A> void io(A &a, VideoFrame &m) { a & m.keyFrame & m.ageUs & m.data; }
+template <class A> void io(A &a, ScreenState &m) { a & m.status & m.x & m.y & m.width & m.height; }
+template <class A> void io(A &a, CursorShape &m) { a & m.visible & m.hotX & m.hotY & m.png; }
 
 void setUp(QDataStream &s)
 {

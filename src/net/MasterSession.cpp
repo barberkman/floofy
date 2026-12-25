@@ -107,6 +107,7 @@ void MasterSession::onMessage(const Message &message)
         m_status.state = SlaveStatus::Connected;
         m_status.name = hello->name;
         m_status.screen = QSize(hello->width, hello->height);
+        m_status.bulkPort = hello->bulkPort;
         m_connectedAt = m_lastPong = nowUs();
         m_lastEcho = 0;
         m_rtts.clear();

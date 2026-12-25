@@ -41,6 +41,9 @@ qt_add_library(floofy_core STATIC
     src/net/MasterSession.h src/net/MasterSession.cpp
     src/net/MasterHub.h src/net/MasterHub.cpp
     src/net/SlaveSession.h src/net/SlaveSession.cpp
+    src/net/BulkListener.h src/net/BulkListener.cpp
+    src/net/ViewClient.h src/net/ViewClient.cpp
+    src/net/ViewServer.h src/net/ViewServer.cpp
     src/sync/SyncPlan.h src/sync/SyncPlan.cpp
     src/sync/FolderSync.h src/sync/FolderSync.cpp
     src/transfer/BulkPeer.h src/transfer/BulkPeer.cpp
@@ -51,6 +54,36 @@ target_link_libraries(floofy_core
     PUBLIC Qt6::Core Qt6::Gui Qt6::Network
     PRIVATE unofficial-sodium::sodium
 )
+
+# ---------------------------------------------------------------------------
+# What a slave does with Windows on the master's behalf. In Floofy itself, or in the service.
+# ---------------------------------------------------------------------------
+qt_add_library(floofy_slave STATIC
+    src/platform/win/InjectorThread.h src/platform/win/InjectorThread.cpp
+    src/platform/win/InputDesktop.h src/platform/win/InputDesktop.cpp
+    src/platform/win/InputInjector.h src/platform/win/InputInjector.cpp
+    src/platform/win/ScreenCapture.h src/platform/win/ScreenCapture.cpp
+    src/platform/win/ScreenShare.h src/platform/win/ScreenShare.cpp
+    src/platform/win/ScreenStreamer.h src/platform/win/ScreenStreamer.cpp
+    src/platform/win/Screens.h src/platform/win/Screens.cpp
+    src/platform/win/VideoConverter.h src/platform/win/VideoConverter.cpp
+    src/platform/win/VideoEncoder.h src/platform/win/VideoEncoder.cpp
+)
+target_link_libraries(floofy_slave PUBLIC floofy_core user32 d3d11 dxgi dxguid mfplat mfuuid wmcodecdspuuid ole32)
+
+# ---------------------------------------------------------------------------
+# The service: gives the master control over programs that run as administrator on a slave.
+# Floofy installs it when the user turns that on.
+# ---------------------------------------------------------------------------
+qt_add_executable(FloofyService WIN32
+    src/service/main.cpp
+    src/service/Helper.h src/service/Helper.cpp
+    src/service/Install.h src/service/Install.cpp
+    src/service/Service.h src/service/Service.cpp
+    src/service/ServiceConfig.h src/service/ServiceConfig.cpp
+    src/platform/win/ServiceNames.h
+)
+target_link_libraries(FloofyService PRIVATE floofy_slave advapi32 wtsapi32 shell32 ole32)
 
 # ---------------------------------------------------------------------------
 # Application
@@ -68,6 +101,7 @@ set(app_qml_files
     qml/RoleDialog.qml
     qml/SlaveDialog.qml
     qml/MonitorLayout.qml
+    qml/RemoteWindow.qml
 )
 # At the module root rather than under qml/, so each file sees the module's C++ types.
 foreach(qml_file IN LISTS app_qml_files)
@@ -83,30 +117,34 @@ qt_add_qml_module(Floofy
     SOURCES
         src/app/AppController.h src/app/AppController.cpp
         src/app/ClipboardSync.h src/app/ClipboardSync.cpp
+        src/app/RemoteScreen.h src/app/RemoteScreen.cpp
         src/app/SlaveListModel.h src/app/SlaveListModel.cpp
         src/app/SyncListModel.h src/app/SyncListModel.cpp
         src/app/TransferModel.h src/app/TransferModel.cpp
         src/app/Tray.h src/app/Tray.cpp
 )
 
-# The only Windows-specific code: hooks, injected input, monitor geometry and monitor input.
+# Windows-specific code only the application uses; what a slave needs is in floofy_slave.
 target_sources(Floofy PRIVATE
     src/platform/win/Activation.h src/platform/win/Activation.cpp
     src/platform/win/FolderWatcher.h src/platform/win/FolderWatcher.cpp
     src/platform/win/InputCapture.h src/platform/win/InputCapture.cpp
-    src/platform/win/InputInjector.h src/platform/win/InputInjector.cpp
     src/platform/win/MonitorInput.h src/platform/win/MonitorInput.cpp
-    src/platform/win/Screens.h src/platform/win/Screens.cpp
+    src/platform/win/ServiceControl.h src/platform/win/ServiceControl.cpp
+    src/platform/win/ServiceNames.h
+    src/platform/win/VideoDecoder.h src/platform/win/VideoDecoder.cpp
 )
 
 target_include_directories(Floofy PRIVATE src src/app)
 
 target_link_libraries(Floofy PRIVATE
-    floofy_core
+    floofy_slave
     Qt6::Quick
     Qt6::Widgets
     BitesDesignSystemplugin
     user32
+    advapi32
+    shell32
     dxva2
 )
 
@@ -155,7 +193,7 @@ if(FLOOFY_WINDEPLOYQT AND FLOOFY_QMLIMPORTSCANNER)
     add_custom_target(deploy
         COMMAND "${CMAKE_COMMAND}" -E rm -rf "${FLOOFY_DEPLOY_DIR}"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${FLOOFY_DEPLOY_DIR}"
-        COMMAND "${CMAKE_COMMAND}" -E copy "$<TARGET_FILE:Floofy>" "${FLOOFY_DEPLOY_DIR}"
+        COMMAND "${CMAKE_COMMAND}" -E copy "$<TARGET_FILE:Floofy>" "$<TARGET_FILE:FloofyService>" "${FLOOFY_DEPLOY_DIR}"
         COMMAND "${CMAKE_COMMAND}"
                 "-DSCANNER=${FLOOFY_QMLIMPORTSCANNER}"
                 "-DWINDEPLOYQT=${FLOOFY_WINDEPLOYQT}"
@@ -165,7 +203,7 @@ if(FLOOFY_WINDEPLOYQT AND FLOOFY_QMLIMPORTSCANNER)
                 "-DEXE=${FLOOFY_DEPLOY_DIR}/$<TARGET_FILE_NAME:Floofy>"
                 -P "${CMAKE_SOURCE_DIR}/cmake/DeployQt.cmake"
         ${floofy_copy_msvc_runtime}
-        DEPENDS Floofy
+        DEPENDS Floofy FloofyService
         COMMENT "Deploying Floofy into ${FLOOFY_DEPLOY_DIR}"
         VERBATIM
         COMMAND_EXPAND_LISTS
@@ -187,7 +225,8 @@ foreach(test_name
         tst_shortcut
         tst_switchlogic
         tst_syncplan
-        tst_session)
+        tst_session
+        tst_service)
     qt_add_executable(${test_name} tests/${test_name}.cpp)
     target_link_libraries(${test_name} PRIVATE floofy_core Qt6::Test)
     add_test(NAME ${test_name} COMMAND ${test_name})
@@ -197,10 +236,24 @@ foreach(test_name
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${QT6_INSTALL_PREFIX}/${QT6_INSTALL_BINS};QT_FORCE_STDERR_LOGGING=set:1")
 endforeach()
 
+# It runs the helper, which needs no installation for that.
+add_dependencies(tst_service FloofyService)
+
 # Manual check that moves the real cursor for a moment, so it is built and run on request only.
 qt_add_executable(check_injector EXCLUDE_FROM_ALL
     tests/check_injector.cpp
-    src/platform/win/InputInjector.h src/platform/win/InputInjector.cpp
-    src/platform/win/Screens.h src/platform/win/Screens.cpp
 )
-target_link_libraries(check_injector PRIVATE floofy_core Qt6::Gui user32)
+target_link_libraries(check_injector PRIVATE floofy_slave Qt6::Gui)
+
+# Manual check: a slave that shows this PC's screen and prints the input it gets.
+qt_add_executable(check_remote EXCLUDE_FROM_ALL
+    tests/check_remote.cpp
+)
+target_link_libraries(check_remote PRIVATE floofy_slave)
+
+# Manual check that draws on the real screen and measures capture, encoding and decoding.
+qt_add_executable(check_video EXCLUDE_FROM_ALL
+    tests/check_video.cpp
+    src/platform/win/VideoDecoder.h src/platform/win/VideoDecoder.cpp
+)
+target_link_libraries(check_video PRIVATE floofy_slave Qt6::Gui dwmapi gdi32)

@@ -106,6 +106,25 @@ T.ApplicationWindow {
         }
     }
 
+    // The remote desktops: a window for every slave whose screen is open.
+    Instantiator {
+        model: App.slaves
+
+        delegate: Loader {
+            id: remote
+
+            required property int slaveId
+            required property string name
+            required property bool viewOpen
+
+            active: viewOpen
+            sourceComponent: RemoteWindow {
+                slaveId: remote.slaveId
+                slaveName: remote.name
+            }
+        }
+    }
+
     RoleDialog {
         id: roleDialog
     }

@@ -28,11 +28,12 @@ SlaveSession::SlaveSession(QObject *parent)
 
 SlaveSession::~SlaveSession() = default;
 
-void SlaveSession::listen(quint16 port, const SecretKey &key, const QSize &screen)
+void SlaveSession::listen(quint16 port, const SecretKey &key, const QSize &screen, quint16 bulkPort)
 {
     stop();
     m_key = key;
     m_screen = screen;
+    m_bulkPort = bulkPort;
     if (!m_server.listen(QHostAddress::AnyIPv4, port)) {
         emit listeningChanged(false, m_server.errorString());
         return;
@@ -87,32 +88,31 @@ void SlaveSession::onNewConnection()
 
 void SlaveSession::onLinkReady(Link *link)
 {
-    if (link->channel() == Channel::Bulk) {
-        // Clipboard and files are handled on the bulk thread. Hand the link over once the
-        // socket's own code is off the call stack; until then it buffers what arrives.
+    if (link->channel() == Channel::Video) {
+        // Hand the link over once the socket's own code is off the call stack; until then it
+        // buffers what arrives.
         link->pause();
         QMetaObject::invokeMethod(this, [this, link] {
             Peer *entry = peer(link);
             if (!entry)
                 return; // failed in the meantime
+            if (!m_videoThread || !m_master)
+                return closePeer(link);
             m_peers.removeAt(int(entry - m_peers.constData()));
             link->disconnect(this);
-            if (!m_bulkThread || !m_master) {
-                link->close();
-                link->deleteLater();
-                return;
-            }
             link->setParent(nullptr);
-            link->moveToThread(m_bulkThread);
-            emit bulkLinkReady(link);
+            link->moveToThread(m_videoThread);
+            emit videoLinkReady(link);
         }, Qt::QueuedConnection);
         return;
     }
+    if (link->channel() != Channel::Control)
+        return closePeer(link);
 
     Peer *entry = peer(link);
     entry->opener.setKey(link->udpReceiveKey());
     entry->sealer.setKey(link->udpSendKey());
-    link->send(Hello{ Role::Slave, QSysInfo::machineHostName(), m_screen.width(), m_screen.height() });
+    link->send(Hello{ Role::Slave, QSysInfo::machineHostName(), m_screen.width(), m_screen.height(), m_bulkPort });
 }
 
 void SlaveSession::onMessage(Link *link, const Message &message)

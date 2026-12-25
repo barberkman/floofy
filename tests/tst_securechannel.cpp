@@ -89,6 +89,9 @@ private slots:
     {
         QCOMPARE(deriveKey("same"), deriveKey("same"));
         QVERIFY(deriveKey("same") != deriveKey("other"));
+        QCOMPARE(bulkKey(deriveKey("same")), bulkKey(deriveKey("same")));
+        QVERIFY(bulkKey(deriveKey("same")) != deriveKey("same"));
+        QVERIFY(bulkKey(deriveKey("same")) != bulkKey(deriveKey("other")));
     }
 
     void badHandshakeInputIsRejected()

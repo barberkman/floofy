@@ -1,10 +1,11 @@
 @echo off
 rem Builds the Release version and publishes it to publish\Floofy: a folder with Floofy.exe, Qt
-rem and the MSVC runtime that runs on a PC with nothing installed. Copy that folder to the
-rem other PCs.
+rem and the MSVC runtime that runs on a PC with nothing installed. Also packs that folder into
+rem publish\floofy_<date>_<time>.7z, to copy to the other PCs.
 setlocal
 set "ROOT=%~dp0"
 set "OUT=%ROOT%publish\Floofy"
+set "SEVENZIP=%ProgramFiles%\7-Zip\7z.exe"
 
 if not defined QTDIR (
     echo QTDIR is not set; point it at the Qt install, e.g. C:\Qt\Qt6.
@@ -12,6 +13,10 @@ if not defined QTDIR (
 )
 if not defined VCPKG_ROOT (
     echo VCPKG_ROOT is not set; point it at the vcpkg checkout.
+    exit /b 1
+)
+if not exist "%SEVENZIP%" (
+    echo 7-Zip is not installed; "%SEVENZIP%" was not found.
     exit /b 1
 )
 
@@ -35,8 +40,17 @@ rem whatever the build did not produce.
     echo start "" "%%~dp0Floofy.exe" %%*
 )
 
+rem From PowerShell, as the format of %%DATE%% and %%TIME%% depends on the Windows language.
+for /f %%t in ('powershell -NoProfile -Command "Get-Date -Format yyyyMMdd_HHmmss"') do set "ARCHIVE=%ROOT%publish\floofy_%%t.7z"
+"%SEVENZIP%" a -bso0 -bsp0 "%ARCHIVE%" "%OUT%"
+if errorlevel 1 (
+    echo Could not create %ARCHIVE%.
+    exit /b 1
+)
+
 echo.
 echo Published to %OUT%
+echo Packed into %ARCHIVE%
 exit /b 0
 
 :failed

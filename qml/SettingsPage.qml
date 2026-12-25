@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Layouts
 import QtQuick.Templates as T
 import Bites.DesignSystem
 import Floofy
@@ -177,6 +178,8 @@ Item {
                             required property string statusText
                             required property string statusTone
                             required property string detail
+                            required property bool connected
+                            required property bool remoteDesktop
 
                             text: row.name
                             subtitle: row.detail.length > 0 ? row.address + "\n" + row.detail : row.address
@@ -190,6 +193,14 @@ Item {
                                     text: row.statusText
                                     tone: row.statusTone
                                     anchors.verticalCenter: parent.verticalCenter
+                                }
+                                BButton {
+                                    visible: row.remoteDesktop
+                                    size: "sm"
+                                    variant: "secondary"
+                                    text: qsTr("Show screen")
+                                    enabled: row.connected
+                                    onClicked: App.openRemoteDesktop(row.slaveId)
                                 }
                                 BButton {
                                     id: moreButton
@@ -303,6 +314,7 @@ Item {
                     separator: true
                 }
                 BListItem {
+                    visible: !App.serviceOn
                     text: qsTr("Port")
                     interactive: false
                     separator: true
@@ -311,11 +323,13 @@ Item {
                         width: 120
                         size: "sm"
                         text: App.listenPort
-                        validator: IntValidator { bottom: 1; top: 65535 }
+                        enabled: !App.serviceBusy
+                        validator: IntValidator { bottom: 1; top: 65534 }
                         onEditingFinished: App.listenPort = parseInt(text)
                     }
                 }
                 BListItem {
+                    visible: !App.serviceOn
                     text: qsTr("Key")
                     subtitle: qsTr("Type the same key on the master.")
                     interactive: false
@@ -324,7 +338,66 @@ Item {
                         width: 240
                         size: "sm"
                         text: App.slaveKey
+                        enabled: !App.serviceBusy
                         onEditingFinished: App.slaveKey = text
+                    }
+                }
+                BListItem {
+                    visible: App.serviceOn
+                    text: qsTr("Port and key")
+                    subtitle: qsTr("Port %1. The key is stored where only administrators can read it.").arg(App.listenPort)
+                    interactive: false
+
+                    BButton {
+                        size: "sm"
+                        variant: "neutral"
+                        text: qsTr("Change")
+                        enabled: !App.serviceBusy
+                        onClicked: serviceKeyDialog.open()
+                    }
+                }
+            }
+
+            SettingsSection {
+                visible: App.role === App.Slave
+                title: qsTr("Programs that run as administrator")
+                description: qsTr("Windows keeps the master's input away from Task Manager, an administrator's PowerShell, UAC prompts and the lock screen. A Windows service gets it through.")
+
+                BListItem {
+                    text: qsTr("Control them from the master")
+                    subtitle: App.serviceBusy ? qsTr("Waiting for an administrator's approval\u2026")
+                            : App.serviceOutdated ? qsTr("Floofy was updated. The service needs the update too.")
+                            : App.serviceOn ? qsTr("The service is on. It starts with Windows.")
+                            : App.slaveKey.length === 0 ? qsTr("Set a key first.")
+                            : qsTr("Off. Turning it on needs an administrator's approval.")
+                    interactive: false
+
+                    Row {
+                        spacing: Theme.space.sm
+
+                        BButton {
+                            visible: App.serviceOutdated
+                            size: "sm"
+                            text: qsTr("Update")
+                            enabled: !App.serviceBusy
+                            onClicked: App.updateService()
+                        }
+                        BButton {
+                            visible: !App.serviceOn
+                            size: "sm"
+                            variant: "secondary"
+                            text: qsTr("Turn on")
+                            enabled: !App.serviceBusy && App.slaveKey.length > 0
+                            onClicked: App.turnOnService(App.listenPort, App.slaveKey)
+                        }
+                        BButton {
+                            visible: App.serviceOn
+                            size: "sm"
+                            variant: "neutral"
+                            text: qsTr("Turn off")
+                            enabled: !App.serviceBusy
+                            onClicked: serviceOffDialog.open()
+                        }
                     }
                 }
             }
@@ -333,6 +406,54 @@ Item {
 
     SlaveDialog {
         id: slaveDialog
+    }
+
+    BDialog {
+        id: serviceKeyDialog
+
+        title: qsTr("Change port and key")
+        text: qsTr("Set the same values on the master. Windows asks for an administrator's approval.")
+        acceptText: qsTr("Save")
+        rejectText: qsTr("Cancel")
+        acceptEnabled: newPortField.acceptableInput && newKeyField.text.length > 0
+        onAboutToShow: {
+            newPortField.text = App.listenPort
+            newKeyField.text = ""
+        }
+        onOpened: newKeyField.forceActiveFocus()
+        onAccepted: App.turnOnService(parseInt(newPortField.text), newKeyField.text)
+
+        ColumnLayout {
+            spacing: Theme.space.lg
+
+            BFormField {
+                Layout.fillWidth: true
+                label: qsTr("Port")
+
+                BTextField {
+                    id: newPortField
+                    validator: IntValidator { bottom: 1; top: 65534 }
+                }
+            }
+            BFormField {
+                Layout.fillWidth: true
+                label: qsTr("Key")
+
+                BTextField {
+                    id: newKeyField
+                }
+            }
+        }
+    }
+
+    BDialog {
+        id: serviceOffDialog
+
+        title: qsTr("Turn off the service?")
+        text: qsTr("The master can then no longer control programs that run as administrator. Floofy forgets the key, so type it again afterwards.")
+        acceptText: qsTr("Turn off")
+        rejectText: qsTr("Cancel")
+        onAccepted: App.turnOffService()
     }
 
     BDialog {

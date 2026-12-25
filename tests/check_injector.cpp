@@ -5,13 +5,14 @@
 //   cmake --build --preset debug --target check_injector
 //   build\Debug\check_injector.exe        (Qt's bin folder on PATH)
 
-#include "platform/win/InputInjector.h"
+#include "platform/win/InjectorThread.h"
 #include "platform/win/Screens.h"
 
 #include <QGuiApplication>
 
 #include <atomic>
 #include <cstdio>
+#include <iterator>
 #include <thread>
 
 #define WIN32_LEAN_AND_MEAN
@@ -112,21 +113,29 @@ int main(int argc, char *argv[])
                 desktop.x(), desktop.y(), int(monitors.size()));
 
     InputInjector injector;
+    InjectorThread thread; // how the service does it
     int failures = 0;
     for (const QRect &monitor : monitors) {
         // Corners and a few points inside each monitor, as positions on the whole desktop.
         const QRect m = monitor.translated(-desktop.topLeft());
         const QPoint points[] = { m.topLeft(), m.bottomRight(), m.center(),
                                   m.topLeft() + QPoint(123, 457), QPoint(m.right() - 1, m.top() + 1) };
-        for (const QPoint &target : points) {
-            injector.move(target.x(), target.y());
+        for (int i = 0; i < 2 * int(std::size(points)); ++i) {
+            const QPoint target = points[i / 2];
+            const bool viaThread = i % 2;
+            SetCursorPos(original.x, original.y);
+            if (viaThread)
+                thread.post([target](InputInjector &other) { other.move(target.x(), target.y()); }, true);
+            else
+                injector.move(target.x(), target.y());
             Sleep(30);
             POINT now = {};
             GetCursorPos(&now);
             const QPoint got(now.x - desktop.x(), now.y - desktop.y());
             const bool ok = got == target;
             failures += !ok;
-            std::printf("%s  asked (%d,%d)  got (%d,%d)\n", ok ? "ok  " : "FAIL", target.x(), target.y(), got.x(), got.y());
+            std::printf("%s  asked (%d,%d)  got (%d,%d)%s\n", ok ? "ok  " : "FAIL", target.x(), target.y(), got.x(), got.y(),
+                        viaThread ? "  through InjectorThread" : "");
         }
     }
 

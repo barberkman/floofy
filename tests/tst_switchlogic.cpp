@@ -299,6 +299,75 @@ private slots:
         QCOMPARE(t.logic.active(), 0);
     }
 
+    void keysGoToTheRemoteDesktopWithTheFocus()
+    {
+        Setup s;
+        s.logic.setConnected(3, true); // not in the layout
+        s.logic.setRemote(3);
+        QCOMPARE(s.press(kKeyA, kScanA).swallow, true);
+        QCOMPARE(s.release(kKeyA, kScanA).swallow, true);
+        QCOMPARE(int(s.events.size()), 2);
+        QCOMPARE(s.events[0].type, OutEvent::Key);
+        QCOMPARE(s.events[0].target, 3);
+        QCOMPARE(s.events[0].down, true);
+        QCOMPARE(s.events[1].target, 3);
+        QCOMPARE(s.events[1].down, false);
+        // The window handles the mouse itself.
+        QCOMPARE(s.logic.mouseMove(QPoint(500, 500), QPoint(400, 500)).swallow, false);
+        QCOMPARE(s.logic.mouseButton(Button::Left, true).swallow, false);
+        QCOMPARE(s.logic.mouseButton(Button::Left, false).swallow, false);
+        QCOMPARE(s.logic.mouseWheel(120, false).swallow, false);
+        QCOMPARE(int(s.events.size()), 2);
+        QCOMPARE(s.logic.active(), 0);
+
+        s.logic.setRemote(0);
+        QCOMPARE(s.press(kKeyA, kScanA).swallow, false);
+        QCOMPARE(int(s.events.size()), 2);
+    }
+
+    // The key that brought the focus there or away again belongs to where it was pressed.
+    void aKeyHeldWhileTheFocusChanges()
+    {
+        Setup s;
+        s.logic.setConnected(3, true);
+        QCOMPARE(s.press(kAlt).swallow, false);
+        s.logic.setRemote(3);
+        QCOMPARE(s.release(kAlt).swallow, false);
+        QVERIFY(s.events.empty());
+
+        QCOMPARE(s.press(kCtrl).swallow, true);
+        QCOMPARE(int(s.events.size()), 1);
+        s.logic.setRemote(0); // the slave lets go of its keys on Leave
+        QCOMPARE(s.release(kCtrl).swallow, true);
+        QCOMPARE(int(s.events.size()), 1);
+    }
+
+    void aSlaveInControlGetsTheKeysBeforeARemoteDesktop()
+    {
+        Setup s;
+        s.logic.setConnected(3, true);
+        s.logic.setRemote(3);
+        s.enterSlave1();
+        s.press(kKeyA, kScanA);
+        s.release(kKeyA, kScanA);
+        QCOMPARE(int(s.events.size()), 2);
+        QCOMPARE(s.events[0].target, 1);
+        QCOMPARE(s.events[1].target, 1);
+    }
+
+    void aLostRemoteDesktopGetsNoKeys()
+    {
+        Setup s;
+        s.logic.setRemote(3); // not connected
+        QCOMPARE(s.press(kKeyA, kScanA).swallow, false);
+        QCOMPARE(s.release(kKeyA, kScanA).swallow, false);
+        s.logic.setConnected(3, true);
+        s.logic.setRemote(3);
+        s.logic.setConnected(3, false);
+        QCOMPARE(s.press(kKeyA, kScanA).swallow, false);
+        QVERIFY(s.events.empty());
+    }
+
     void theShortcutAsksForTheSwitchOnce()
     {
         SharedSetup s;

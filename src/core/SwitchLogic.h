@@ -37,6 +37,9 @@ public:
     // cursor: where the master's cursor is.
     Decision show(int slaveId, const QPoint &cursor);
     void setShortcut(const Shortcut &shortcut) { m_shortcut = shortcut; }
+    // The window that shows this slave's screen has the keyboard focus; 0: none has. The keyboard
+    // goes there while no slave has control through the layout. The window handles the mouse.
+    void setRemote(int slaveId) { m_remote = m_connected.contains(slaveId) ? slaveId : 0; }
     // Forget held keys and buttons, e.g. when the hooks are installed again.
     void resetInput();
 
@@ -49,6 +52,7 @@ public:
     Decision key(quint32 vk, quint32 scan, bool extended, bool down);
 
 private:
+    int keyTarget() const { return m_active != 0 ? m_active : m_remote; }
     Decision returnToMaster();
     const SlaveScreen *connectedSlaveAt(const QPoint &point) const;
     Decision enterFromMaster(const SlaveScreen &slave, const QPoint &at, const QPoint &cursor);
@@ -64,6 +68,7 @@ private:
 
     int m_active = 0;
     int m_shown = 0;      // the slave the shared monitor shows; always connected
+    int m_remote = 0;     // the slave whose window has the keyboard focus; always connected
     QPoint m_cursor;      // the virtual cursor while a slave is active, in layout coordinates
     QPoint m_returnPoint; // where the master's cursor was when control left it
 

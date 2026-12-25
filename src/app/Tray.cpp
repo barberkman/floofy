@@ -11,7 +11,7 @@ Tray::Tray(QWindow *window, QObject *parent)
     , m_window(window)
 {
     m_menu.addAction(tr("Open Floofy"), this, &Tray::showWindow);
-    m_menu.addSeparator();
+    m_separator = m_menu.addSeparator();
     m_menu.addAction(tr("Quit"), qApp, &QCoreApplication::quit);
 
     m_tray.setContextMenu(&m_menu);
@@ -33,6 +33,18 @@ void Tray::setState(State state, const QString &detail)
     if (!detail.isEmpty())
         tip += " \u2013 " + detail;
     m_tray.setToolTip(tip);
+}
+
+void Tray::setRemoteDesktops(const QList<QPair<int, QString>> &slaves)
+{
+    qDeleteAll(m_remoteDesktops);
+    m_remoteDesktops.clear();
+    for (const auto &[id, name] : slaves) {
+        auto *action = new QAction(tr("Show %1").arg(name), &m_menu);
+        connect(action, &QAction::triggered, this, [this, id = id] { emit remoteDesktopRequested(id); });
+        m_menu.insertAction(m_separator, action);
+        m_remoteDesktops.append(action);
+    }
 }
 
 void Tray::showWarning(const QString &text)

@@ -72,7 +72,10 @@ int main(int argc, char *argv[])
         tray.setState(Tray::State(state), detail);
     });
     QObject::connect(&controller, &AppController::monitorSwitchFailed, &tray, &Tray::showWarning);
+    QObject::connect(&controller, &AppController::remoteDesktopsChanged, &tray, &Tray::setRemoteDesktops);
+    QObject::connect(&tray, &Tray::remoteDesktopRequested, &controller, &AppController::openRemoteDesktop);
     controller.updateSummary();
+    controller.updateRemoteDesktops();
     QObject::connect(&instanceServer, &QLocalServer::newConnection, &tray, [&instanceServer, &tray] {
         while (QLocalSocket *knock = instanceServer.nextPendingConnection())
             knock->deleteLater();

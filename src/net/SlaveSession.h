@@ -23,22 +23,24 @@ public:
     explicit SlaveSession(QObject *parent = nullptr);
     ~SlaveSession() override;
 
-    // Bulk connections (clipboard, files) are handed over to this thread; see bulkLinkReady().
-    void setBulkThread(QThread *thread) { m_bulkThread = thread; }
+    // Video connections are handed over to this thread; see videoLinkReady(). Without one they are
+    // refused.
+    void setVideoThread(QThread *thread) { m_videoThread = thread; }
     // The port actually listened on (useful when listen() was given port 0).
     quint16 port() const;
 
 public slots:
-    void listen(quint16 port, const floofy::SecretKey &key, const QSize &screen);
+    // bulkPort: where this PC's BulkListener listens; the master is told.
+    void listen(quint16 port, const floofy::SecretKey &key, const QSize &screen, quint16 bulkPort);
     void stop();
     void setScreen(const QSize &screen);
 
 signals:
     void listeningChanged(bool listening, const QString &error);
     void masterChanged(bool connected, const QString &address);
-    // A bulk connection from the master finished its handshake. The link is paused and already
-    // lives on the bulk thread; the receiver owns it, connects to it and calls resume().
-    void bulkLinkReady(floofy::Link *link);
+    // The master wants to see this PC's screen and the handshake is done. The link is paused and
+    // already lives on the video thread; the receiver owns it, connects to it and calls resume().
+    void videoLinkReady(floofy::Link *link);
 
     void enter(int x, int y);
     void move(int x, int y);
@@ -71,9 +73,10 @@ private:
     QTcpServer m_server;
     QUdpSocket m_udp;
     QTimer m_watchdog;
-    QThread *m_bulkThread = nullptr;
+    QThread *m_videoThread = nullptr;
     SecretKey m_key{};
     QSize m_screen;
+    quint16 m_bulkPort = 0;
 
     QList<Peer> m_peers;      // every open control connection
     Link *m_master = nullptr; // the one that controls this PC

@@ -36,6 +36,14 @@ SecretKey deriveKey(const QString &passphrase)
     return key;
 }
 
+SecretKey bulkKey(const SecretKey &key)
+{
+    initSodium();
+    SecretKey derived;
+    crypto_kdf_derive_from_key(derived.data(), derived.size(), 1, "floofybk", key.data());
+    return derived;
+}
+
 struct SecureChannel::Private
 {
     bool client = false;

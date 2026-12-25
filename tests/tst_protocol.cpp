@@ -20,11 +20,26 @@ private:
 private slots:
     void everyMessageSurvivesARoundTrip()
     {
-        const Hello hello = roundTrip(Hello{ Role::Slave, QString::fromUtf8("Büro PC"), 3840, 2160 });
+        const Hello hello = roundTrip(Hello{ Role::Slave, QString::fromUtf8("Büro PC"), 3840, 2160, 47601 });
         QCOMPARE(hello.role, quint8(Role::Slave));
         QCOMPARE(hello.name, QString::fromUtf8("Büro PC"));
         QCOMPARE(hello.width, 3840);
         QCOMPARE(hello.height, 2160);
+        QCOMPARE(hello.bulkPort, quint16(47601));
+
+        QCOMPARE(roundTrip(FrameRequest{ true }).keyFrame, true);
+        const VideoFrame frame = roundTrip(VideoFrame{ true, 12345, "h264" });
+        QCOMPARE(frame.keyFrame, true);
+        QCOMPARE(frame.ageUs, 12345u);
+        QCOMPARE(frame.data, QByteArray("h264"));
+        const ScreenState state = roundTrip(ScreenState{ ScreenStatus::Protected, -1, 2, 3, 4 });
+        QCOMPARE(state.status, quint8(ScreenStatus::Protected));
+        QCOMPARE(QRect(state.x, state.y, state.width, state.height), QRect(-1, 2, 3, 4));
+        const CursorShape cursor = roundTrip(CursorShape{ true, 5, 6, "png" });
+        QCOMPARE(cursor.visible, true);
+        QCOMPARE(cursor.hotX, 5);
+        QCOMPARE(cursor.hotY, 6);
+        QCOMPARE(cursor.png, QByteArray("png"));
 
         const Screen screen = roundTrip(Screen{ 1920, 1080 });
         QCOMPARE(screen.width, 1920);

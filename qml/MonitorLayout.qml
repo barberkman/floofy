@@ -6,7 +6,8 @@ import Floofy
 // This PC's monitors and the slaves' screens, drawn to scale like Windows display settings.
 // A slave's screen can be dragged; when released it snaps against the nearest edge. The
 // cursor crosses between PCs wherever two screens touch. A slave that shares this PC's main
-// display is named on that display instead of having a screen of its own.
+// display is named on that display instead of having a screen of its own, and a remote desktop
+// is not here at all.
 Item {
     id: view
 
@@ -65,7 +66,7 @@ Item {
             required property int screenY
             required property int screenWidth
             required property int screenHeight
-            required property bool sharesMonitor
+            required property bool beside
 
             // How far it has been dragged from its place, in view pixels.
             property point dragged: Qt.point(0, 0)
@@ -73,7 +74,7 @@ Item {
             x: view.originX + (slave.screenX - view.bounds.x) * view.factor + slave.dragged.x
             y: view.originY + (slave.screenY - view.bounds.y) * view.factor + slave.dragged.y
             z: drag.active ? 1 : 0
-            visible: !slave.sharesMonitor
+            visible: slave.beside
             width: slave.screenWidth * view.factor
             height: slave.screenHeight * view.factor
             radius: Theme.radius.sm

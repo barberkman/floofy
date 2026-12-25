@@ -60,6 +60,8 @@ Decision SwitchLogic::setConnected(int slaveId, bool connected)
     m_connected.remove(slaveId);
     if (m_shown == slaveId)
         m_shown = 0;
+    if (m_remote == slaveId)
+        m_remote = 0;
     return m_active == slaveId ? returnToMaster() : Decision{};
 }
 
@@ -173,7 +175,7 @@ Decision SwitchLogic::key(quint32 vk, quint32 scan, bool extended, bool down)
     trackModifier(vk, scan, down);
 
     // A key belongs to the PC that got its press, until it is released.
-    int owner = m_active;
+    int owner = keyTarget();
     const auto it = m_keyOwners.find(id);
     if (it != m_keyOwners.end()) {
         owner = it.value();
@@ -183,13 +185,13 @@ Decision SwitchLogic::key(quint32 vk, quint32 scan, bool extended, bool down)
         m_keyOwners.insert(id, kNobody);
         return { true, false, QPoint(), true };
     } else if (down) {
-        m_keyOwners.insert(id, m_active);
+        m_keyOwners.insert(id, owner);
     }
     if (owner == 0)
         return {};
     // AltGr arrives as a real right Alt plus a made-up left Ctrl with scancode 0x21D. The
     // slave's keyboard layout makes up that Ctrl again from the Alt, so it is not sent.
-    if (owner == m_active && scan != kAltGrCtrlScan) {
+    if (owner == keyTarget() && scan != kAltGrCtrlScan) {
         OutEvent event;
         event.type = OutEvent::Key;
         event.target = owner;

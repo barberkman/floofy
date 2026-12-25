@@ -23,7 +23,7 @@ public slots:
     void setReceiveFolder(const QString &folder);
     // Master: open the bulk connection to a slave and keep it open.
     void connectPeer(int peerId, const QString &address, quint16 port, const floofy::SecretKey &key);
-    // Slave: take over the bulk connection the master opened (see SlaveSession::bulkLinkReady).
+    // Slave: take over the bulk connection the master opened (see BulkListener::linkReady).
     void adoptLink(floofy::Link *link);
     void disconnectPeer(int peerId);
     void disconnectAll();

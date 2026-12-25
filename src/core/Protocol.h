@@ -8,16 +8,18 @@
 #include <optional>
 #include <variant>
 
-// Messages sent over the two encrypted TCP connections (control and bulk).
+// Messages sent over the encrypted TCP connections (control, bulk and video).
 namespace floofy {
 
-constexpr quint8 kProtocolVersion = 3;
+constexpr quint8 kProtocolVersion = 5;
 constexpr quint16 kDefaultPort = 47600;
+// A slave listens for the bulk connection on the port after its own: another process may do that.
+constexpr quint16 kBulkPortOffset = 1;
 // Largest frame accepted: a clipboard image at its cap plus overhead.
 constexpr quint32 kMaxFrameSize = 40u * 1024 * 1024;
 constexpr int kMaxClipboardSize = 32 * 1024 * 1024;
 
-enum class Channel : quint8 { Control = 1, Bulk = 2 };
+enum class Channel : quint8 { Control = 1, Bulk = 2, Video = 3 };
 
 namespace Role {
 enum : quint8 { Master = 1, Slave = 2, Probe = 3 }; // Probe: a master's Test button, sends no input
@@ -33,10 +35,15 @@ namespace SyncFlag {
 // may be replaced and deleted without asking.
 enum : quint8 { Delete = 1, Confirmed = 2 };
 }
+namespace ScreenStatus {
+// Protected: a UAC prompt or the lock screen, which a slave without the service cannot show.
+enum : quint8 { Showing = 1, Protected = 2, NoDisplay = 3, Failed = 4 };
+}
 
 // Control channel -----------------------------------------------------------
-struct Hello { quint8 role = 0; QString name; qint32 width = 0; qint32 height = 0; }; // size: slave's screen
-struct Screen { qint32 width = 0; qint32 height = 0; };                              // slave's screen changed
+// size: slave's screen; bulkPort: where the slave listens for the bulk connection
+struct Hello { quint8 role = 0; QString name; qint32 width = 0; qint32 height = 0; quint16 bulkPort = 0; };
+struct Screen { qint32 width = 0; qint32 height = 0; }; // slave's screen changed
 struct Ping { quint64 time = 0; };
 struct Pong { quint64 time = 0; quint32 lost = 0; quint32 worstDelayUs = 0; };
 // Mouse events carry the position and the sequence number of the latest UDP move, so the
@@ -91,9 +98,19 @@ struct SyncEnd { QString id; }; // the source sent everything that was needed
 // The destination's result, or from either side with error set when it gives the pass up.
 struct SyncDone { QString id; quint32 copied = 0; quint32 deleted = 0; quint32 failed = 0; QString error; };
 
+// Video channel, open while the master looks at a slave's screen --------------
+// Master: ready for one more frame. The slave sends none that was not asked for, so on a slow
+// network there are fewer pictures instead of older ones. keyFrame: it must stand on its own.
+struct FrameRequest { bool keyFrame = false; };
+struct VideoFrame { bool keyFrame = false; quint32 ageUs = 0; QByteArray data; }; // H.264; age since the screen showed it
+// The slave's main display, relative to its desktop's top-left; the size is 0 until it is known.
+struct ScreenState { quint8 status = 0; qint32 x = 0; qint32 y = 0; qint32 width = 0; qint32 height = 0; };
+struct CursorShape { bool visible = false; qint32 hotX = 0; qint32 hotY = 0; QByteArray png; }; // png: empty while not known
+
 using Message = std::variant<Hello, Screen, Ping, Pong, Enter, Leave, MouseButton, MouseWheel, Key,
                              Clipboard, FileBegin, FileChunk, FileEnd, FileCancel, FileResult,
-                             SyncPairs, SyncStart, SyncList, SyncNeed, SyncEnd, SyncDone>;
+                             SyncPairs, SyncStart, SyncList, SyncNeed, SyncEnd, SyncDone,
+                             FrameRequest, VideoFrame, ScreenState, CursorShape>;
 
 QByteArray encode(const Message &message);
 // nullopt for an unknown type, a short message or trailing bytes.

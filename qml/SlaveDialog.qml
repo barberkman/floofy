@@ -21,7 +21,7 @@ BDialog {
         addressField.text = details.address ?? ""
         portField.text = details.port ?? "47600"
         keyField.text = details.key ?? ""
-        sharesSwitch.checked = details.sharesMonitor ?? false
+        connectionBox.currentIndex = details.connection ?? 0
         inputBox.currentIndex = inputBox.indexOfValue(details.monitorInput ?? 17)
         testMessage = ""
         open()
@@ -34,7 +34,7 @@ BDialog {
     acceptEnabled: valid
     onOpened: nameField.forceActiveFocus()
     onAccepted: App.saveSlave(slaveId, nameField.text, addressField.text, parseInt(portField.text), keyField.text,
-                              sharesSwitch.checked, inputBox.currentValue)
+                              connectionBox.currentIndex, inputBox.currentValue)
 
     Connections {
         target: App
@@ -96,35 +96,27 @@ BDialog {
             }
         }
 
-        RowLayout {
+        BFormField {
             Layout.fillWidth: true
-            spacing: Theme.space.md
+            label: qsTr("Its screen")
+            helperText: [
+                qsTr("Stands next to this PC. The cursor crosses over at the edge."),
+                qsTr("Is this PC's main display, plugged into another input. A shortcut switches."),
+                qsTr("Is shown in a window on this PC.")
+            ][connectionBox.currentIndex]
 
-            ColumnLayout {
-                Layout.fillWidth: true
-                spacing: Theme.space.xxs
+            BSegmentedControl {
+                id: connectionBox
 
-                BText {
-                    text: qsTr("Shares this PC's monitor")
-                    variant: "subheadline"
-                }
-                BText {
-                    Layout.fillWidth: true
-                    text: qsTr("Both are plugged into this PC's main display. A shortcut switches it, the keyboard and the mouse.")
-                    variant: "footnote"
-                    color: Theme.color.labelSecondary
-                    wrapMode: Text.WordWrap
-                }
-            }
-            BSwitch {
-                id: sharesSwitch
-                Accessible.name: qsTr("Shares this PC's monitor")
+                // In the order of Connection in SlaveListModel.h.
+                model: [qsTr("Beside this PC"), qsTr("Monitor switch"), qsTr("Remote desktop")]
+                Accessible.name: qsTr("Its screen")
             }
         }
 
         BFormField {
             Layout.fillWidth: true
-            visible: sharesSwitch.checked
+            visible: connectionBox.currentIndex === 1
             label: qsTr("The slave's input on the monitor")
 
             BComboBox {

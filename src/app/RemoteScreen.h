@@ -1,0 +1,99 @@
+#pragma once
+
+#include "core/OutQueue.h"
+
+#include <QImage>
+#include <QQuickItem>
+#include <QThread>
+#include <QtQml/qqmlregistration.h>
+
+#include <memory>
+
+// Shows the screen of a remote desktop slave and sends it the mouse, and the keyboard while the
+// window has the focus. The picture arrives and is decoded on a thread of its own.
+class RemoteScreen : public QQuickItem
+{
+    Q_OBJECT
+    QML_ELEMENT
+    Q_PROPERTY(int slaveId MEMBER m_slaveId NOTIFY slaveIdChanged REQUIRED) // does not change later
+    // No new pictures, e.g. while the window is minimised; the slave then stops making them.
+    Q_PROPERTY(bool paused READ paused WRITE setPaused NOTIFY pausedChanged)
+    // The window has the focus: the keyboard goes to the slave.
+    Q_PROPERTY(bool focused READ focused WRITE setFocused NOTIFY focusedChanged)
+    Q_PROPERTY(Status status READ status NOTIFY statusChanged)
+    Q_PROPERTY(QSize screenSize READ screenSize NOTIFY statusChanged) // the slave's main display
+    Q_PROPERTY(int framesPerSecond READ framesPerSecond NOTIFY measured)
+    // From the slave's screen to a picture here, in ms, without the time to show it.
+    Q_PROPERTY(double delay READ delay NOTIFY measured)
+    // The cursor touches the top edge of this item.
+    Q_PROPERTY(bool atTopEdge READ atTopEdge NOTIFY atTopEdgeChanged)
+
+public:
+    // The order follows floofy::ScreenStatus.
+    enum Status { Connecting, Showing, Protected, NoDisplay, Failed };
+    Q_ENUM(Status)
+
+    explicit RemoteScreen(QQuickItem *parent = nullptr);
+    ~RemoteScreen() override;
+
+    bool paused() const { return m_paused; }
+    void setPaused(bool paused);
+    bool focused() const { return m_focused; }
+    void setFocused(bool focused);
+    Status status() const { return m_status; }
+    QSize screenSize() const { return m_screen.size(); }
+    int framesPerSecond() const { return m_framesPerSecond; }
+    double delay() const { return m_delay; }
+    bool atTopEdge() const { return m_atTopEdge; }
+
+signals:
+    void slaveIdChanged();
+    void pausedChanged();
+    void focusedChanged();
+    void statusChanged();
+    void measured();
+    void atTopEdgeChanged();
+
+protected:
+    void componentComplete() override;
+    QSGNode *updatePaintNode(QSGNode *node, UpdatePaintNodeData *data) override;
+    void hoverEnterEvent(QHoverEvent *event) override;
+    void hoverMoveEvent(QHoverEvent *event) override;
+    void hoverLeaveEvent(QHoverEvent *event) override;
+    void mousePressEvent(QMouseEvent *event) override;
+    void mouseMoveEvent(QMouseEvent *event) override;
+    void mouseReleaseEvent(QMouseEvent *event) override;
+    void mouseDoubleClickEvent(QMouseEvent *event) override;
+    void wheelEvent(QWheelEvent *event) override;
+
+private:
+    class Worker;
+    struct SharedPicture;
+
+    void follow(bool connected);
+    void setStatus(Status status, const QRect &screen);
+    void setCursorShape(bool visible, const QImage &image, const QPoint &hotSpot);
+    QRectF pictureRect() const;
+    void pointerAt(const QPointF &position);
+    void updateEntered();
+    void send(floofy::OutEvent event);
+    void sendButton(Qt::MouseButton button, bool down);
+
+    int m_slaveId = 0;
+    bool m_paused = false;
+    bool m_focused = false;
+    Status m_status = Connecting;
+    QRect m_screen; // the slave's main display, relative to its desktop's top-left
+    int m_framesPerSecond = 0;
+    double m_delay = 0;
+    bool m_atTopEdge = false;
+
+    bool m_hovered = false;
+    bool m_entered = false; // the slave was told that input is coming
+    QPoint m_pointer;       // the cursor on the slave
+
+    std::shared_ptr<SharedPicture> m_picture; // the thread's newest picture, for the render thread
+    bool m_adapterKnown = false;              // render thread
+    QThread m_thread;
+    Worker *m_worker; // lives on the thread
+};

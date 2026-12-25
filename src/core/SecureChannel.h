@@ -13,6 +13,9 @@ using SecretKey = std::array<unsigned char, 32>;
 // Turns the typed passphrase into a key (Argon2id, takes roughly 0.1 s). The same passphrase
 // gives the same key on every PC.
 SecretKey deriveKey(const QString &passphrase);
+// The key of the bulk connection. It follows from the main key but does not reveal it, so whoever
+// handles clipboard and files cannot take control of the PC with it.
+SecretKey bulkKey(const SecretKey &key);
 
 // Encryption for one TCP connection. Each side:
 //   1. sends publicKey(), 2. gets the peer's and calls setPeerPublicKey(),

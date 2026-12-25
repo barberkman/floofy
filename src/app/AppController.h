@@ -6,6 +6,7 @@
 #include "TransferModel.h"
 #include "core/OutQueue.h"
 #include "core/SecureChannel.h"
+#include "platform/win/ServiceControl.h"
 
 #include <QHash>
 #include <QObject>
@@ -20,17 +21,21 @@
 #include <QVariantMap>
 #include <QtQml/qqmlregistration.h>
 
+#include <optional>
+
 class QQmlEngine;
 class QJSEngine;
 
 namespace floofy {
 class BulkHub;
+class BulkListener;
 class MasterHub;
 class SlaveSession;
 }
 class FolderWatcher;
 class InputCapture;
 class InputInjector;
+class ScreenShare;
 
 // The one object QML talks to (singleton "App"): role, settings and live status. It owns the
 // network thread and whatever runs there for the current role.
@@ -73,6 +78,11 @@ class AppController : public QObject
     Q_PROPERTY(QStringList localAddresses READ localAddresses NOTIFY localAddressesChanged)
     Q_PROPERTY(QString slaveStatus READ slaveStatus NOTIFY slaveStatusChanged)
     Q_PROPERTY(QString slaveStatusTone READ slaveStatusTone NOTIFY slaveStatusChanged)
+    // The Windows service that gives the master control over programs that run as administrator.
+    // While it is on it holds the key, and slaveKey is empty.
+    Q_PROPERTY(bool serviceOn READ serviceOn NOTIFY serviceChanged)
+    Q_PROPERTY(bool serviceOutdated READ serviceOutdated NOTIFY serviceChanged) // Floofy was updated, the service not yet
+    Q_PROPERTY(bool serviceBusy READ serviceBusy NOTIFY serviceChanged)
 
 public:
     enum Role { Unset, Master, Slave };
@@ -124,14 +134,26 @@ public:
     bool testing() const { return m_testing; }
 
     // id 0 adds a slave; otherwise the slave with that id is changed. Returns the id.
-    // sharesMonitor: it is on that input (MCCS code) of this PC's main display.
+    // connection: a Connection. monitorInput: for MonitorSwitch, its input (MCCS code) on this
+    // PC's main display.
     Q_INVOKABLE int saveSlave(int id, const QString &name, const QString &address, int port, const QString &key,
-                              bool sharesMonitor, int monitorInput);
+                              int connection, int monitorInput);
     Q_INVOKABLE void removeSlave(int id);
-    Q_INVOKABLE QVariantMap slaveDetails(int id) const; // name, address, port, key, sharesMonitor, monitorInput
+    Q_INVOKABLE QVariantMap slaveDetails(int id) const; // name, address, port, key, connection, monitorInput
     // One connection attempt; the outcome arrives through testFinished().
     Q_INVOKABLE void test(const QString &address, int port, const QString &key);
     Q_INVOKABLE void testSlave(int id);
+
+    // The window with that slave's screen; brought to the front when it is open already. It stays
+    // open while the slave is away.
+    Q_INVOKABLE void openRemoteDesktop(int id);
+    Q_INVOKABLE void closeRemoteDesktop(int id);
+    // For RemoteScreen: how to reach the slave, or nothing while it is not connected; see
+    // slaveConnectedChanged().
+    std::optional<floofy::SlaveConfig> connectedSlave(int id) const;
+    double roundTripMs(int id) const;
+    void sendInput(const floofy::OutEvent &event);
+    void setRemoteFocus(int id, bool focused); // that slave's window got or lost the keyboard focus
 
     QVariantList monitors() const;
     QRect layoutBounds() const;
@@ -152,8 +174,20 @@ public:
     QString slaveStatus() const { return m_slaveStatus; }
     QString slaveStatusTone() const { return m_slaveStatusTone; }
 
+    bool serviceOn() const { return m_serviceOn; }
+    bool serviceOutdated() const { return m_serviceOutdated; }
+    bool serviceBusy() const { return m_serviceTask != ServiceTask::None; }
+    // Each of these makes Windows ask for an administrator's approval.
+    Q_INVOKABLE void turnOnService(int port, const QString &key); // also to change the port or key
+    Q_INVOKABLE void updateService();
+    Q_INVOKABLE void turnOffService();
+
     // Emits summaryChanged() with the current state.
     void updateSummary();
+    // Emits remoteDesktopsChanged() with the slaves whose screen can be opened now.
+    void updateRemoteDesktops();
+
+    static AppController *instance();
 
 signals:
     void roleChanged();
@@ -173,8 +207,13 @@ signals:
     void slaveSettingsChanged();
     void localAddressesChanged();
     void slaveStatusChanged();
-    // For the tray icon: 0 idle, 1 connected, 2 controlling a slave; detail for the tooltip.
+    void serviceChanged();
+    // For the tray icon: 0 idle, 1 connected, 2 controlling a slave or viewed by the master; detail
+    // for the tooltip.
     void summaryChanged(int state, const QString &detail);
+    void slaveConnectedChanged(int id, bool connected);
+    void remoteDesktopRequested(int id); // open its window, or bring it to the front
+    void remoteDesktopsChanged(const QList<QPair<int, QString>> &slaves); // id and name
 
 private:
     void applyRole();
@@ -193,9 +232,12 @@ private:
     void setShownSlave(int slaveId);
     void applyMaster();
     void applySlave();
+    void onServiceTaskFinished(bool ok, const QString &error);
+    void setSlaveState(bool listening, const QString &error, const QString &master);
     void updateSlaveStatus();
     void refreshLocalAddresses();
     floofy::SecretKey keyFor(const QString &passphrase);
+    void setViewed(bool viewed);
 
     QSettings m_settings;
     Role m_role = Unset;
@@ -204,6 +246,7 @@ private:
     QThread m_netThread;
     QThread m_bulkThread;
     floofy::BulkHub *m_bulk = nullptr; // clipboard and files, on the bulk thread
+    floofy::BulkListener *m_bulkListener = nullptr; // slave: takes the master's bulk connection, on the bulk thread
     ClipboardSync m_clipboard;
     TransferModel m_transfers;
     QSet<int> m_fileTargets; // peers whose bulk connection is up
@@ -213,13 +256,16 @@ private:
     QHash<QString, FolderWatcher *> m_watchers; // by pair id: the source folders that sync by themselves
     floofy::OutQueue m_queue;
     floofy::MasterHub *m_hub = nullptr;      // while this PC is the master
-    floofy::SlaveSession *m_slave = nullptr; // while this PC is a slave
+    floofy::SlaveSession *m_slave = nullptr; // while this PC is a slave without the service
     QHash<QString, floofy::SecretKey> m_keys;
     InputCapture *m_capture = nullptr;   // master: the keyboard and mouse hooks
     InputInjector *m_injector = nullptr; // slave: replays the master's input
+    ScreenShare *m_share = nullptr;      // slave: shows the master this screen
+    bool m_viewed = false;               // slave: the master is looking at it
 
     QList<QRect> m_monitors;
     int m_activeSlave = 0;
+    int m_remoteFocus = 0; // the slave whose window has the keyboard focus
 
     // The monitor shared with a slave. Talking to it is slow, so that happens in the pool, one
     // request at a time.
@@ -243,7 +289,17 @@ private:
     QTimer m_addressTimer;
     bool m_listening = false;
     QString m_listenError;
+    QString m_bulkListenError;
     QString m_masterAddress;
     QString m_slaveStatus;
     QString m_slaveStatusTone = "neutral";
+
+    enum class ServiceTask { None, TurnOn, Update, TurnOff };
+    ServiceControl m_service;
+    bool m_serviceOn = false;
+    bool m_serviceOutdated = false;
+    bool m_serviceReachable = false;
+    ServiceTask m_serviceTask = ServiceTask::None; // waiting for the user's approval, or running
+    int m_newPort = 0;  // what TurnOn is about to set
+    QString m_newKey;
 };

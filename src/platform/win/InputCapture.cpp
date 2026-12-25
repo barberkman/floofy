@@ -191,6 +191,12 @@ void InputCapture::setShortcut(const Shortcut &shortcut)
     m_logic.setShortcut(shortcut);
 }
 
+void InputCapture::setRemote(int slaveId)
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_logic.setRemote(slaveId);
+}
+
 void InputCapture::showSlave(int slaveId)
 {
     Decision decision;

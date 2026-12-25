@@ -1,11 +1,13 @@
 #include "AppController.h"
 
+#include "net/BulkListener.h"
 #include "net/MasterHub.h"
 #include "net/SlaveSession.h"
 #include "platform/win/FolderWatcher.h"
 #include "platform/win/InputCapture.h"
 #include "platform/win/InputInjector.h"
 #include "platform/win/MonitorInput.h"
+#include "platform/win/ScreenShare.h"
 #include "platform/win/Screens.h"
 #include "sync/SyncPlan.h"
 #include "transfer/BulkHub.h"
@@ -65,6 +67,11 @@ AppController::AppController(const QString &dataDir, const QString &profile, QOb
     m_receiveFolder = m_settings.value("receiveFolder", downloads + "/" + folder).toString();
     m_sharing = m_settings.value("sharing", true).toBool();
     m_listenPort = m_settings.value("listenPort", kDefaultPort).toInt();
+    m_serviceOn = m_settings.contains("slaveBulkKey");
+    if (m_serviceOn) {
+        m_settings.remove("slaveKey"); // left over when Floofy ended while the service was being changed
+        m_serviceOutdated = ServiceControl::outdated();
+    }
     m_slaveKey = m_settings.value("slaveKey").toString();
     m_slaves.load(m_settings);
     m_monitorShortcut = m_settings.value("monitorShortcut", "Ctrl+Alt+F10").toString();
@@ -89,7 +96,10 @@ AppController::AppController(const QString &dataDir, const QString &profile, QOb
     });
     connect(qGuiApp, &QGuiApplication::screenRemoved, this, &AppController::refreshScreens);
 
-    connect(&m_slaves, &SlaveListModel::connectedCountChanged, this, &AppController::updateSummary);
+    connect(&m_slaves, &SlaveListModel::connectedCountChanged, this, [this] {
+        updateSummary();
+        updateRemoteDesktops();
+    });
 
     // The slave page shows this PC's addresses; they change when a cable is plugged in.
     m_addressTimer.setInterval(5000);
@@ -100,6 +110,14 @@ AppController::AppController(const QString &dataDir, const QString &profile, QOb
     m_bulk = new BulkHub;
     m_bulk->moveToThread(&m_bulkThread);
     connect(&m_bulkThread, &QThread::finished, m_bulk, &QObject::deleteLater);
+    m_bulkListener = new BulkListener;
+    m_bulkListener->moveToThread(&m_bulkThread);
+    connect(&m_bulkThread, &QThread::finished, m_bulkListener, &QObject::deleteLater);
+    connect(m_bulkListener, &BulkListener::linkReady, m_bulk, &BulkHub::adoptLink);
+    connect(m_bulkListener, &BulkListener::listeningChanged, this, [this](bool, const QString &error) {
+        m_bulkListenError = error;
+        updateSlaveStatus();
+    });
     connect(&m_clipboard, &ClipboardSync::textCopied, m_bulk, &BulkHub::sendClipboardText);
     connect(&m_clipboard, &ClipboardSync::imageCopied, m_bulk, &BulkHub::sendClipboardImage);
     connect(m_bulk, &BulkHub::clipboardReceived, &m_clipboard, &ClipboardSync::apply);
@@ -144,6 +162,16 @@ AppController::AppController(const QString &dataDir, const QString &profile, QOb
     });
     QMetaObject::invokeMethod(m_bulk, [bulk = m_bulk, folder = m_receiveFolder] { bulk->setReceiveFolder(folder); });
 
+    connect(&m_service, &ServiceControl::finished, this, &AppController::onServiceTaskFinished);
+    connect(&m_service, &ServiceControl::statusChanged, this,
+            [this](bool reachable, bool listening, const QString &error, const QString &master, bool viewing) {
+        if (m_role != Slave)
+            return;
+        m_serviceReachable = reachable;
+        setSlaveState(listening, error, master);
+        setViewed(viewing);
+    });
+
     m_netThread.setObjectName("floofy-net");
     m_bulkThread.setObjectName("floofy-bulk");
     m_bulkThread.start();
@@ -160,6 +188,11 @@ AppController::~AppController()
     m_bulkThread.wait();
     m_monitorPool.waitForDone();
     s_instance = nullptr;
+}
+
+AppController *AppController::instance()
+{
+    return s_instance;
 }
 
 AppController *AppController::create(QQmlEngine *, QJSEngine *)
@@ -182,7 +215,9 @@ void AppController::setRole(Role role)
 // the network thread, and the capture's hook thread wakes the hub.
 void AppController::stopRole()
 {
+    QMetaObject::invokeMethod(m_bulkListener, &BulkListener::stop);
     QMetaObject::invokeMethod(m_bulk, &BulkHub::disconnectAll);
+    m_service.leave();
     if (m_shownSlave != 0)
         returnMonitor();
     if (m_hub) {
@@ -197,6 +232,8 @@ void AppController::stopRole()
     }
     if (m_slave) {
         m_slave->disconnect(this);
+        delete m_share;
+        m_share = nullptr;
         // Whatever the master still holds down on this PC is released first.
         QMetaObject::invokeMethod(m_injector, &InputInjector::leave);
         m_slave->deleteLater();
@@ -211,10 +248,16 @@ void AppController::applyRole()
 {
     stopRole();
     const QList<SlaveEntry> entries = m_slaves.entries();
-    for (const SlaveEntry &entry : entries)
+    for (const SlaveEntry &entry : entries) {
+        closeRemoteDesktop(entry.id);
         m_slaves.setStatus(entry.id, SlaveStatus());
+    }
     m_listening = false;
+    m_listenError.clear();
+    m_bulkListenError.clear();
+    m_serviceReachable = false;
     m_masterAddress.clear();
+    m_viewed = false;
     m_addressTimer.stop();
     if (m_activeSlave != 0) {
         m_activeSlave = 0;
@@ -258,11 +301,12 @@ void AppController::applyRole()
         connect(m_hub, &MasterHub::connectedChanged, this, [this](int id, bool connected) {
             const SlaveEntry *entry = m_slaves.find(id);
             if (connected && entry) {
-                QMetaObject::invokeMethod(m_bulk, [bulk = m_bulk, id, address = entry->address, port = entry->port,
-                                                   key = keyFor(entry->key)] { bulk->connectPeer(id, address, port, key); });
+                QMetaObject::invokeMethod(m_bulk, [bulk = m_bulk, id, address = entry->address, port = entry->status.bulkPort,
+                                                   key = bulkKey(keyFor(entry->key))] { bulk->connectPeer(id, address, port, key); });
             } else {
                 QMetaObject::invokeMethod(m_bulk, [bulk = m_bulk, id] { bulk->disconnectPeer(id); });
             }
+            emit slaveConnectedChanged(id, connected);
             // The keyboard and mouse are back on this PC already; the monitor follows.
             if (!connected && id == m_shownSlave)
                 returnMonitor();
@@ -276,11 +320,19 @@ void AppController::applyRole()
         applyLayout();
         applyShortcut();
         applyMaster();
+        // A master takes no orders from another one. The service starts with Windows, so it is
+        // told every time.
+        if (m_serviceOn)
+            m_service.follow(false);
+    } else if (m_role == Slave && m_serviceOn) {
+        refreshLocalAddresses();
+        m_addressTimer.start();
+        applySlave();
     } else if (m_role == Slave) {
         m_slave = new SlaveSession;
-        m_slave->setBulkThread(&m_bulkThread);
+        m_share = new ScreenShare(m_slave);
+        connect(m_share, &ScreenShare::viewingChanged, this, &AppController::setViewed);
         m_slave->moveToThread(&m_netThread);
-        connect(m_slave, &SlaveSession::bulkLinkReady, m_bulk, &BulkHub::adoptLink);
         m_injector = new InputInjector;
         m_injector->moveToThread(&m_netThread);
         // Both live on the network thread, so input goes from socket to SendInput directly.
@@ -291,15 +343,10 @@ void AppController::applyRole()
         connect(m_slave, &SlaveSession::key, m_injector, &InputInjector::key);
         connect(m_slave, &SlaveSession::leave, m_injector, &InputInjector::leave);
         connect(m_slave, &SlaveSession::listeningChanged, this, [this](bool listening, const QString &error) {
-            m_listening = listening;
-            m_listenError = error;
-            updateSlaveStatus();
+            setSlaveState(listening, error, m_masterAddress);
         });
         connect(m_slave, &SlaveSession::masterChanged, this, [this](bool connected, const QString &address) {
-            m_masterAddress = connected ? address : QString();
-            if (!connected)
-                QMetaObject::invokeMethod(m_bulk, [bulk = m_bulk] { bulk->disconnectPeer(BulkHub::kMasterPeer); });
-            updateSlaveStatus();
+            setSlaveState(m_listening, m_listenError, connected ? address : QString());
         });
         refreshLocalAddresses();
         m_addressTimer.start();
@@ -334,11 +381,22 @@ void AppController::applyMaster()
 
 void AppController::applySlave()
 {
+    const quint16 bulkPort = quint16(m_listenPort + kBulkPortOffset);
+    if (m_role == Slave && m_serviceOn) {
+        // The service takes the master's input; clipboard and files stay here.
+        SecretKey key{};
+        const QByteArray stored = QByteArray::fromHex(m_settings.value("slaveBulkKey").toByteArray());
+        std::copy_n(stored.cbegin(), qMin(stored.size(), qsizetype(key.size())), key.begin());
+        QMetaObject::invokeMethod(m_bulkListener, [listener = m_bulkListener, bulkPort, key] { listener->listen(bulkPort, key); });
+        m_service.follow(true);
+        return;
+    }
     if (!m_slave)
         return;
     if (m_slaveKey.isEmpty()) {
         // Without a key anyone on the network could take control, so do not listen at all.
         QMetaObject::invokeMethod(m_slave, [slave = m_slave] { slave->stop(); });
+        QMetaObject::invokeMethod(m_bulkListener, &BulkListener::stop);
         m_listening = false;
         m_listenError.clear();
         updateSlaveStatus();
@@ -347,7 +405,87 @@ void AppController::applySlave()
     const SecretKey key = keyFor(m_slaveKey);
     const quint16 port = quint16(m_listenPort);
     const QSize screen = Screens::desktop().size();
-    QMetaObject::invokeMethod(m_slave, [slave = m_slave, port, key, screen] { slave->listen(port, key, screen); });
+    QMetaObject::invokeMethod(m_slave, [slave = m_slave, port, key, screen, bulkPort] { slave->listen(port, key, screen, bulkPort); });
+    QMetaObject::invokeMethod(m_bulkListener, [listener = m_bulkListener, bulkPort, key = bulkKey(key)] { listener->listen(bulkPort, key); });
+}
+
+// How this slave is doing, from its own session or from the service.
+void AppController::setSlaveState(bool listening, const QString &error, const QString &master)
+{
+    m_listening = listening;
+    m_listenError = error;
+    if (!m_masterAddress.isEmpty() && master.isEmpty())
+        QMetaObject::invokeMethod(m_bulk, [bulk = m_bulk] { bulk->disconnectPeer(BulkHub::kMasterPeer); });
+    m_masterAddress = master;
+    updateSlaveStatus();
+}
+
+void AppController::turnOnService(int port, const QString &key)
+{
+    if (serviceBusy() || key.isEmpty() || port < 1 || port > 65535 - kBulkPortOffset)
+        return;
+    m_serviceTask = ServiceTask::TurnOn;
+    m_newPort = port;
+    m_newKey = key;
+    // The service reads them from the settings file: any program could read a command line.
+    m_settings.setValue("listenPort", port);
+    m_settings.setValue("slaveKey", key);
+    m_settings.sync();
+    m_service.install(m_settings.fileName());
+    emit serviceChanged();
+}
+
+void AppController::updateService()
+{
+    if (serviceBusy())
+        return;
+    m_serviceTask = ServiceTask::Update;
+    m_service.install(QString());
+    emit serviceChanged();
+}
+
+void AppController::turnOffService()
+{
+    if (serviceBusy())
+        return;
+    m_serviceTask = ServiceTask::TurnOff;
+    m_service.uninstall();
+    emit serviceChanged();
+}
+
+void AppController::onServiceTaskFinished(bool ok, const QString &error)
+{
+    const ServiceTask task = m_serviceTask;
+    m_serviceTask = ServiceTask::None;
+    if (task == ServiceTask::TurnOn && ok) {
+        // From here on only the service has the key. Any program of this user can read this file,
+        // and with the key it could control what runs as administrator.
+        m_settings.setValue("slaveBulkKey", QByteArray(reinterpret_cast<const char *>(bulkKey(keyFor(m_newKey)).data()),
+                                                       qsizetype(SecretKey().size())).toHex());
+        m_settings.remove("slaveKey");
+        m_listenPort = m_newPort;
+        m_slaveKey.clear();
+        m_serviceOn = true;
+    } else if (task == ServiceTask::TurnOn) {
+        m_settings.setValue("listenPort", m_listenPort);
+        if (m_serviceOn)
+            m_settings.remove("slaveKey");
+        else
+            m_settings.setValue("slaveKey", m_slaveKey);
+    } else if (task == ServiceTask::TurnOff && ok) {
+        m_settings.remove("slaveBulkKey");
+        m_serviceOn = false;
+    }
+    m_settings.sync();
+    m_newKey.clear();
+    m_serviceOutdated = m_serviceOn && ServiceControl::outdated();
+    if (ok && task != ServiceTask::Update) {
+        applyRole();
+        emit slaveSettingsChanged();
+    }
+    if (!ok)
+        emit notify(tr("The service was not changed: %1").arg(error), "danger");
+    emit serviceChanged();
 }
 
 void AppController::setSharing(bool sharing)
@@ -361,7 +499,7 @@ void AppController::setSharing(bool sharing)
 }
 
 int AppController::saveSlave(int id, const QString &name, const QString &address, int port, const QString &key,
-                             bool sharesMonitor, int monitorInput)
+                             int connection, int monitorInput)
 {
     SlaveEntry entry;
     if (const SlaveEntry *existing = m_slaves.find(id))
@@ -370,7 +508,9 @@ int AppController::saveSlave(int id, const QString &name, const QString &address
     entry.address = address.trimmed();
     entry.port = quint16(port);
     entry.key = key;
-    entry.sharesMonitor = sharesMonitor;
+    entry.connection = Connection(connection);
+    if (entry.connection != Connection::RemoteDesktop)
+        entry.viewOpen = false;
     entry.monitorInput = monitorInput;
     if (entry.id == 0) {
         // A new slave starts to the right of everything; drag it in the layout view to move it.
@@ -383,8 +523,9 @@ int AppController::saveSlave(int id, const QString &name, const QString &address
     // The monitor is shared with one slave at most: the last one it was turned on for.
     const QList<SlaveEntry> entries = m_slaves.entries();
     for (SlaveEntry other : entries) {
-        if (sharesMonitor && other.sharesMonitor && other.id != entry.id) {
-            other.sharesMonitor = false;
+        if (entry.connection == Connection::MonitorSwitch && other.connection == Connection::MonitorSwitch
+            && other.id != entry.id) {
+            other.connection = Connection::Beside;
             m_slaves.update(other);
         }
     }
@@ -396,6 +537,7 @@ int AppController::saveSlave(int id, const QString &name, const QString &address
     refreshSyncPeers(); // its name may have changed
     applyLayout();
     applyMaster();
+    updateRemoteDesktops();
     return entry.id;
 }
 
@@ -409,6 +551,70 @@ void AppController::removeSlave(int id)
     normalizeLayout();
     applyLayout();
     applyMaster();
+    updateRemoteDesktops();
+}
+
+void AppController::openRemoteDesktop(int id)
+{
+    const SlaveEntry *existing = m_slaves.find(id);
+    if (!existing || existing->connection != Connection::RemoteDesktop)
+        return;
+    if (!existing->viewOpen) {
+        SlaveEntry entry = *existing;
+        entry.viewOpen = true;
+        m_slaves.update(entry);
+    }
+    emit remoteDesktopRequested(id);
+}
+
+void AppController::closeRemoteDesktop(int id)
+{
+    const SlaveEntry *existing = m_slaves.find(id);
+    if (!existing || !existing->viewOpen)
+        return;
+    SlaveEntry entry = *existing;
+    entry.viewOpen = false;
+    m_slaves.update(entry);
+}
+
+std::optional<SlaveConfig> AppController::connectedSlave(int id) const
+{
+    const SlaveEntry *entry = m_slaves.find(id);
+    if (!entry || entry->status.state != SlaveStatus::Connected)
+        return std::nullopt;
+    return SlaveConfig{ id, entry->address, entry->port, m_keys.value(entry->key) };
+}
+
+double AppController::roundTripMs(int id) const
+{
+    const SlaveEntry *entry = m_slaves.find(id);
+    return entry ? entry->status.rttMs : 0;
+}
+
+void AppController::sendInput(const OutEvent &event)
+{
+    if (m_hub && m_queue.push(event))
+        QMetaObject::invokeMethod(m_hub, &MasterHub::flush, Qt::QueuedConnection);
+}
+
+void AppController::setRemoteFocus(int id, bool focused)
+{
+    // Between two such windows, the news from the one that lost it may come last.
+    if (!focused && id != m_remoteFocus)
+        return;
+    m_remoteFocus = focused ? id : 0;
+    if (m_capture)
+        m_capture->setRemote(m_remoteFocus);
+}
+
+void AppController::updateRemoteDesktops()
+{
+    QList<QPair<int, QString>> slaves;
+    for (const SlaveEntry &entry : m_slaves.entries()) {
+        if (entry.connection == Connection::RemoteDesktop && entry.status.state == SlaveStatus::Connected)
+            slaves.append({ entry.id, entry.name });
+    }
+    emit remoteDesktopsChanged(slaves);
 }
 
 QVariantList AppController::monitors() const
@@ -427,7 +633,7 @@ QRect AppController::layoutBounds() const
     for (const QRect &monitor : m_monitors)
         bounds |= monitor;
     for (const SlaveEntry &entry : m_slaves.entries()) {
-        if (!entry.sharesMonitor)
+        if (entry.connection == Connection::Beside)
             bounds |= QRect(entry.position, entry.screen);
     }
     return bounds;
@@ -440,7 +646,7 @@ void AppController::moveSlave(int id, int x, int y)
         return;
     QList<QRect> others = m_monitors;
     for (const SlaveEntry &entry : m_slaves.entries()) {
-        if (entry.id != id && !entry.sharesMonitor)
+        if (entry.id != id && entry.connection == Connection::Beside)
             others.append(QRect(entry.position, entry.screen));
     }
     SlaveEntry entry = *existing;
@@ -473,7 +679,7 @@ void AppController::normalizeLayout()
     bool changed = false;
     const QList<SlaveEntry> entries = m_slaves.entries();
     for (SlaveEntry entry : entries) {
-        if (entry.sharesMonitor)
+        if (entry.connection != Connection::Beside)
             continue; // it keeps its old place for when it no longer does
         const QPoint position = snapToEdge(entry.screen, entry.position, placed);
         if (position != entry.position) {
@@ -495,9 +701,9 @@ void AppController::applyLayout()
         // Windows puts the main display at 0,0.
         const QRect mainDisplay = m_monitors.value(layout.monitorAt(QPoint(0, 0)));
         for (const SlaveEntry &entry : m_slaves.entries()) {
-            if (!entry.sharesMonitor)
+            if (entry.connection == Connection::Beside)
                 layout.slaves.append(SlaveScreen{ entry.id, QRect(entry.position, entry.screen) });
-            else if (mainDisplay.isValid())
+            else if (entry.connection == Connection::MonitorSwitch && mainDisplay.isValid())
                 layout.slaves.append(SlaveScreen{ entry.id, mainDisplay, true, entry.screen });
         }
         m_capture->setLayout(layout);
@@ -600,7 +806,7 @@ QVariantMap AppController::slaveDetails(int id) const
     if (!entry)
         return {};
     return { { "name", entry->name }, { "address", entry->address }, { "port", entry->port }, { "key", entry->key },
-             { "sharesMonitor", entry->sharesMonitor }, { "monitorInput", entry->monitorInput } };
+             { "connection", int(entry->connection) }, { "monitorInput", entry->monitorInput } };
 }
 
 void AppController::test(const QString &address, int port, const QString &key)
@@ -624,7 +830,7 @@ void AppController::testSlave(int id)
 
 void AppController::setListenPort(int port)
 {
-    if (port == m_listenPort || port < 1 || port > 65535)
+    if (port == m_listenPort || port < 1 || port > 65535 - kBulkPortOffset)
         return;
     m_listenPort = port;
     m_settings.setValue("listenPort", port);
@@ -648,12 +854,18 @@ void AppController::updateSlaveStatus()
     QString tone = "neutral";
     if (m_role != Slave) {
         // nothing to show
-    } else if (m_slaveKey.isEmpty()) {
+    } else if (m_serviceOn && !m_serviceReachable) {
+        text = tr("Waiting for the Floofy service");
+        tone = "warning";
+    } else if (!m_serviceOn && m_slaveKey.isEmpty()) {
         text = tr("Set a key to start listening");
         tone = "warning";
     } else if (!m_listening) {
         text = m_listenError.isEmpty() ? tr("Starting") : tr("Cannot listen on port %1: %2").arg(m_listenPort).arg(m_listenError);
         tone = m_listenError.isEmpty() ? "neutral" : "danger";
+    } else if (!m_bulkListenError.isEmpty()) {
+        text = tr("No clipboard and files, cannot listen on port %1: %2").arg(m_listenPort + kBulkPortOffset).arg(m_bulkListenError);
+        tone = "danger";
     } else if (m_masterAddress.isEmpty()) {
         text = tr("Listening on port %1").arg(m_listenPort);
     } else {
@@ -677,10 +889,19 @@ void AppController::updateSummary()
         const int connected = m_slaves.connectedCount();
         emit summaryChanged(connected > 0 ? 1 : 0, connected > 0 ? tr("%n slave(s) connected", nullptr, connected) : tr("No slave connected"));
     } else if (m_role == Slave) {
-        emit summaryChanged(m_masterAddress.isEmpty() ? 0 : 1, m_slaveStatus);
+        emit summaryChanged(m_viewed ? 2 : m_masterAddress.isEmpty() ? 0 : 1,
+                            m_viewed ? tr("The master is viewing this screen") : m_slaveStatus);
     } else {
         emit summaryChanged(0, QString());
     }
+}
+
+void AppController::setViewed(bool viewed)
+{
+    if (viewed == m_viewed)
+        return;
+    m_viewed = viewed;
+    updateSummary();
 }
 
 void AppController::refreshLocalAddresses()
