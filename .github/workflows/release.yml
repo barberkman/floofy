@@ -1,4 +1,9 @@
-# Publishes a GitHub release, tagged vX.Y.Z, for every push to main.
+# Builds Floofy for Windows and publishes it as a GitHub release, tagged vX.Y.Z, for every push
+# to main. The release has a zip with Floofy.exe and all it needs; when the build fails there is
+# no release.
+#
+# Floofy is built with the Bites design system, a repository of its own. While that one is
+# private, the secret BITES_TOKEN has to hold a token that can read its contents.
 #
 # The version goes up from the latest vX.Y.Z tag, judged by the commits since that tag:
 #   - "BREAKING CHANGE" in a message, or a subject such as "feat!: ..."  -> major
@@ -24,10 +29,15 @@ concurrency:
 
 jobs:
   release:
-    runs-on: ubuntu-latest
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: bash
+        working-directory: floofy
     steps:
       - uses: actions/checkout@v5
         with:
+          path: floofy
           fetch-depth: 0 # all commits and tags, to find the last release
 
       - name: Work out the version
@@ -74,13 +84,50 @@ jobs:
           echo "skip=false" >> "$GITHUB_OUTPUT"
           echo "version=$next" >> "$GITHUB_OUTPUT"
 
+      # Next to floofy, where CMakeLists.txt looks for it.
+      - name: Get the Bites design system
+        if: steps.version.outputs.skip == 'false'
+        uses: actions/checkout@v5
+        with:
+          repository: barberkman/bitesdesignsystem
+          token: ${{ secrets.BITES_TOKEN || github.token }}
+          path: bitesdesignsystem
+
+      - name: Install Qt
+        if: steps.version.outputs.skip == 'false'
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: 6.7.3
+          arch: win64_msvc2019_64
+          cache: true
+
+      # The preset asks for Visual Studio 2019, which the runner does not have.
+      - name: Build
+        if: steps.version.outputs.skip == 'false'
+        run: |
+          set -euo pipefail
+          export QTDIR="$QT_ROOT_DIR"
+          export VCPKG_ROOT="$VCPKG_INSTALLATION_ROOT"
+          cmake --preset windows -G "Visual Studio 17 2022"
+          cmake --build --preset deploy
+
       - name: Publish the release
         if: steps.version.outputs.skip == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          gh release create "v$VERSION" \
+          set -euo pipefail
+          for file in Floofy.exe FloofyService.exe Qt6Core.dll; do
+            if [ ! -f "build/deploy/Floofy/$file" ]; then
+              echo "::error::The build has no $file."
+              exit 1
+            fi
+          done
+
+          zip="Floofy-v$VERSION-windows-x64.zip"
+          (cd build/deploy && 7z a -bso0 -bsp0 "$zip" Floofy)
+          gh release create "v$VERSION" "build/deploy/$zip" \
             --target "$GITHUB_SHA" \
             --title "Floofy v$VERSION" \
             --generate-notes
