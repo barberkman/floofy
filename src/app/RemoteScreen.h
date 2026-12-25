@@ -9,16 +9,16 @@
 
 #include <memory>
 
-// Shows the screen of a remote desktop slave and sends it the mouse, and the keyboard while the
-// window has the focus. The picture arrives and is decoded on a thread of its own.
+// Shows the screen of a remote desktop slave and sends it the mouse, and the keyboard while it has
+// the focus. The picture arrives and is decoded on a thread of its own.
 class RemoteScreen : public QQuickItem
 {
     Q_OBJECT
     QML_ELEMENT
     Q_PROPERTY(int slaveId MEMBER m_slaveId NOTIFY slaveIdChanged REQUIRED) // does not change later
-    // No new pictures, e.g. while the window is minimised; the slave then stops making them.
+    // No new pictures, for while it cannot be seen; the slave then stops making them.
     Q_PROPERTY(bool paused READ paused WRITE setPaused NOTIFY pausedChanged)
-    // The window has the focus: the keyboard goes to the slave.
+    // The keyboard goes to the slave. A click on the picture gives this item the active focus.
     Q_PROPERTY(bool focused READ focused WRITE setFocused NOTIFY focusedChanged)
     Q_PROPERTY(Status status READ status NOTIFY statusChanged)
     Q_PROPERTY(QSize screenSize READ screenSize NOTIFY statusChanged) // the slave's main display

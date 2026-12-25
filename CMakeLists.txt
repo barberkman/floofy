@@ -101,7 +101,7 @@ set(app_qml_files
     qml/RoleDialog.qml
     qml/SlaveDialog.qml
     qml/MonitorLayout.qml
-    qml/RemoteWindow.qml
+    qml/RemotePage.qml
 )
 # At the module root rather than under qml/, so each file sees the module's C++ types.
 foreach(qml_file IN LISTS app_qml_files)

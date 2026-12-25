@@ -65,6 +65,7 @@ AppController::AppController(const QString &dataDir, const QString &profile, QOb
     const QString downloads = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
     const QString folder = profile.isEmpty() ? "Floofy" : "Floofy-" + profile;
     m_receiveFolder = m_settings.value("receiveFolder", downloads + "/" + folder).toString();
+    m_sidebarCollapsed = m_settings.value("sidebarCollapsed").toBool();
     m_sharing = m_settings.value("sharing", true).toBool();
     m_listenPort = m_settings.value("listenPort", kDefaultPort).toInt();
     m_serviceOn = m_settings.contains("slaveBulkKey");
@@ -248,10 +249,8 @@ void AppController::applyRole()
 {
     stopRole();
     const QList<SlaveEntry> entries = m_slaves.entries();
-    for (const SlaveEntry &entry : entries) {
-        closeRemoteDesktop(entry.id);
+    for (const SlaveEntry &entry : entries)
         m_slaves.setStatus(entry.id, SlaveStatus());
-    }
     m_listening = false;
     m_listenError.clear();
     m_bulkListenError.clear();
@@ -488,6 +487,20 @@ void AppController::onServiceTaskFinished(bool ok, const QString &error)
     emit serviceChanged();
 }
 
+void AppController::setSidebarCollapsed(bool collapsed)
+{
+    if (collapsed == m_sidebarCollapsed)
+        return;
+    m_sidebarCollapsed = collapsed;
+    m_settings.setValue("sidebarCollapsed", collapsed);
+    emit sidebarCollapsedChanged();
+}
+
+void AppController::minimize(QWindow *window)
+{
+    window->setWindowStates(window->windowStates() | Qt::WindowMinimized);
+}
+
 void AppController::setSharing(bool sharing)
 {
     if (sharing == m_sharing)
@@ -509,8 +522,6 @@ int AppController::saveSlave(int id, const QString &name, const QString &address
     entry.port = quint16(port);
     entry.key = key;
     entry.connection = Connection(connection);
-    if (entry.connection != Connection::RemoteDesktop)
-        entry.viewOpen = false;
     entry.monitorInput = monitorInput;
     if (entry.id == 0) {
         // A new slave starts to the right of everything; drag it in the layout view to move it.
@@ -556,25 +567,9 @@ void AppController::removeSlave(int id)
 
 void AppController::openRemoteDesktop(int id)
 {
-    const SlaveEntry *existing = m_slaves.find(id);
-    if (!existing || existing->connection != Connection::RemoteDesktop)
-        return;
-    if (!existing->viewOpen) {
-        SlaveEntry entry = *existing;
-        entry.viewOpen = true;
-        m_slaves.update(entry);
-    }
-    emit remoteDesktopRequested(id);
-}
-
-void AppController::closeRemoteDesktop(int id)
-{
-    const SlaveEntry *existing = m_slaves.find(id);
-    if (!existing || !existing->viewOpen)
-        return;
-    SlaveEntry entry = *existing;
-    entry.viewOpen = false;
-    m_slaves.update(entry);
+    const SlaveEntry *entry = m_slaves.find(id);
+    if (entry && entry->connection == Connection::RemoteDesktop)
+        emit remoteDesktopRequested(id);
 }
 
 std::optional<SlaveConfig> AppController::connectedSlave(int id) const
@@ -599,7 +594,7 @@ void AppController::sendInput(const OutEvent &event)
 
 void AppController::setRemoteFocus(int id, bool focused)
 {
-    // Between two such windows, the news from the one that lost it may come last.
+    // Between two screens, the news from the one that lost it may come last.
     if (!focused && id != m_remoteFocus)
         return;
     m_remoteFocus = focused ? id : 0;

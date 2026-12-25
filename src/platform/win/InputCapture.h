@@ -31,7 +31,7 @@ public:
     // The shared monitor now shows this slave, or this PC (0): control goes there.
     void showSlave(int slaveId);
 
-    // The window that shows this slave's screen has the keyboard focus; 0: none has.
+    // The picture of this slave's screen has the keyboard focus; 0: none has.
     void setRemote(int slaveId);
 
 signals:

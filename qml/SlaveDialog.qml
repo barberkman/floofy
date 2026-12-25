@@ -102,7 +102,7 @@ BDialog {
             helperText: [
                 qsTr("Stands next to this PC. The cursor crosses over at the edge."),
                 qsTr("Is this PC's main display, plugged into another input. A shortcut switches."),
-                qsTr("Is shown in a window on this PC.")
+                qsTr("Is shown here in Floofy, with an entry in the sidebar.")
             ][connectionBox.currentIndex]
 
             BSegmentedControl {

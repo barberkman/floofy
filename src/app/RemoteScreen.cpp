@@ -9,7 +9,7 @@
 #include <QPixmap>
 #include <QQuickWindow>
 #include <QSGRendererInterface>
-#include <QSGSimpleTextureNode>
+#include <QSGImageNode>
 
 #include <mutex>
 #include <optional>
@@ -148,55 +148,97 @@ namespace {
 
 // Draws a copy of the newest picture: the decoder is already busy with the next one. Lives on the
 // render thread, with the window's graphics device.
-class PictureNode : public QSGSimpleTextureNode
+class PictureNode : public QSGNode
 {
 public:
-    PictureNode() { setFiltering(QSGTexture::Linear); }
-
-    bool open(ID3D11Device *device, HANDLE handle, const QSize &size, QQuickWindow *window)
+    explicit PictureNode(QQuickWindow *window)
+        : m_window(window)
+        , m_image(window->createImageNode())
     {
-        m_handle = nullptr;
+        m_image->setFiltering(QSGTexture::Linear);
+    }
+
+    bool open(ID3D11Device *device, HANDLE handle, const QSize &size)
+    {
         ComPtr<ID3D11Texture2D> shared;
-        if (FAILED(device->OpenSharedResource(handle, IID_PPV_ARGS(&shared))) || FAILED(shared.As(&m_mutex)))
+        ComPtr<IDXGIKeyedMutex> mutex;
+        if (FAILED(device->OpenSharedResource(handle, IID_PPV_ARGS(&shared))) || FAILED(shared.As(&mutex)))
             return false;
         D3D11_TEXTURE2D_DESC desc = {};
         shared->GetDesc(&desc);
-        desc.MiscFlags = 0;
+        desc.MipLevels = 0; // all of them
+        desc.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
         ComPtr<ID3D11Texture2D> copy;
-        if (FAILED(device->CreateTexture2D(&desc, nullptr, &copy)))
+        ComPtr<ID3D11ShaderResourceView> view;
+        if (FAILED(device->CreateTexture2D(&desc, nullptr, &copy)) || FAILED(device->CreateShaderResourceView(copy.Get(), nullptr, &view)))
             return false;
+        std::unique_ptr<QSGTexture> plain(QNativeInterface::QSGD3D11Texture::fromNative(copy.Get(), m_window, size));
+        std::unique_ptr<QSGTexture> reduced(QNativeInterface::QSGD3D11Texture::fromNative(copy.Get(), m_window, size,
+                                                                                          QQuickWindow::TextureHasMipmaps));
+        m_image->setTexture(plain.get()); // before the old ones go
+        if (!m_image->parent())
+            appendChildNode(m_image);
+        m_plain = std::move(plain);
+        m_reduced = std::move(reduced);
         m_shared = shared;
-        delete texture();
-        setTexture(QNativeInterface::QSGD3D11Texture::fromNative(copy.Get(), window, size));
+        m_mutex = mutex;
         m_copy = copy;
+        m_view = view;
         m_handle = handle;
         m_size = size;
+        m_serial = m_reducedSerial = 0;
         return true;
     }
-    ~PictureNode() override { delete texture(); }
+    ~PictureNode() override
+    {
+        if (!m_image->parent())
+            delete m_image; // never shown, so not a child yet
+    }
 
     bool shows(HANDLE handle, const QSize &size) const { return m_handle == handle && m_size == size; }
 
+    // False when the decoder is writing just now.
     bool copy(ID3D11DeviceContext *context, quint64 serial)
     {
         if (serial == m_serial)
             return true;
         if (m_mutex->AcquireSync(0, 10) != S_OK)
             return false;
-        context->CopyResource(m_copy.Get(), m_shared.Get());
+        context->CopySubresourceRegion(m_copy.Get(), 0, 0, 0, 0, m_shared.Get(), 0, nullptr);
         m_mutex->ReleaseSync(0);
         m_serial = serial;
-        markDirty(DirtyMaterial);
+        m_image->markDirty(DirtyMaterial);
         return true;
     }
 
+    // Where to draw it. Below half its size, filtering alone would skip pixels; the reduced versions
+    // of the picture (mipmaps) have them all. Above that they would only blur it.
+    void place(ID3D11DeviceContext *context, const QRectF &rect, qreal devicePixelRatio)
+    {
+        const bool reduced = rect.width() * devicePixelRatio < m_size.width() / 2.0;
+        if (reduced && m_reducedSerial != m_serial) {
+            context->GenerateMips(m_view.Get());
+            m_reducedSerial = m_serial;
+        }
+        m_image->setTexture(reduced ? m_reduced.get() : m_plain.get());
+        m_image->setMipmapFiltering(reduced ? QSGTexture::Linear : QSGTexture::None);
+        m_image->setRect(rect);
+    }
+
 private:
+    QQuickWindow *m_window;
+    QSGImageNode *m_image; // a child once it has a texture
+    // The same texture with and without its mipmaps: Qt does not let one be used both ways.
+    std::unique_ptr<QSGTexture> m_plain;
+    std::unique_ptr<QSGTexture> m_reduced;
     ComPtr<ID3D11Texture2D> m_shared;
     ComPtr<IDXGIKeyedMutex> m_mutex;
     ComPtr<ID3D11Texture2D> m_copy;
+    ComPtr<ID3D11ShaderResourceView> m_view;
     HANDLE m_handle = nullptr;
     QSize m_size;
     quint64 m_serial = 0;
+    quint64 m_reducedSerial = 0; // the picture the mipmaps were made of
 };
 
 } // namespace
@@ -253,6 +295,11 @@ void RemoteScreen::setPaused(bool paused)
     if (paused == m_paused)
         return;
     m_paused = paused;
+    if (paused) {
+        // It is hidden now, and Qt need not say that the cursor has left it.
+        m_hovered = false;
+        updateEntered();
+    }
     QMetaObject::invokeMethod(m_worker, [worker = m_worker, paused] { worker->setPaused(paused); });
     emit pausedChanged();
 }
@@ -329,8 +376,8 @@ QSGNode *RemoteScreen::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
     }
     const bool fresh = !node;
     if (fresh)
-        node = new PictureNode;
-    if (!node->shows(m_picture->handle, m_picture->size) && !node->open(device, m_picture->handle, m_picture->size, window())) {
+        node = new PictureNode(window());
+    if (!node->shows(m_picture->handle, m_picture->size) && !node->open(device, m_picture->handle, m_picture->size)) {
         if (fresh) {
             delete node;
             return nullptr;
@@ -339,7 +386,7 @@ QSGNode *RemoteScreen::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
     }
     if (!node->copy(context, m_picture->serial))
         QMetaObject::invokeMethod(this, &QQuickItem::update, Qt::QueuedConnection); // the decoder has it just now
-    node->setRect(pictureRect());
+    node->place(context, pictureRect(), window()->effectiveDevicePixelRatio());
     return node;
 }
 
@@ -360,7 +407,7 @@ void RemoteScreen::pointerAt(const QPointF &position)
 }
 
 // Tells the slave when input is about to come and when it is over. It is while the cursor is on
-// the picture or the window has the focus.
+// the picture or this item has the keyboard.
 void RemoteScreen::updateEntered()
 {
     const bool entered = (m_hovered || m_focused) && !m_screen.isEmpty()
@@ -428,6 +475,7 @@ void RemoteScreen::sendButton(Qt::MouseButton button, bool down)
 
 void RemoteScreen::mousePressEvent(QMouseEvent *event)
 {
+    forceActiveFocus(Qt::MouseFocusReason);
     pointerAt(event->position());
     sendButton(event->button(), true);
 }

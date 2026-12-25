@@ -83,7 +83,6 @@ QVariant SlaveListModel::data(const QModelIndex &index, int role) const
     case ScreenHeightRole: return entry.screen.height();
     case BesideRole: return entry.connection == Connection::Beside;
     case RemoteDesktopRole: return entry.connection == Connection::RemoteDesktop;
-    case ViewOpenRole: return entry.viewOpen;
     }
     return QVariant();
 }
@@ -104,7 +103,6 @@ QHash<int, QByteArray> SlaveListModel::roleNames() const
         { ScreenHeightRole, "screenHeight" },
         { BesideRole, "beside" },
         { RemoteDesktopRole, "remoteDesktop" },
-        { ViewOpenRole, "viewOpen" },
     };
 }
 

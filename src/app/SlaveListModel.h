@@ -11,7 +11,7 @@
 enum class Connection {
     Beside,        // it has a screen of its own next to this PC's; the cursor crosses over
     MonitorSwitch, // it is another input of this PC's main display; a shortcut switches
-    RemoteDesktop, // its screen is shown in a window here
+    RemoteDesktop, // its screen is shown in the main window here
 };
 
 // A slave as the master knows it: what the user typed, where it sits in the layout, and how
@@ -27,7 +27,6 @@ struct SlaveEntry
     QSize screen{ 1920, 1080 }; // its screen size as last reported
     Connection connection = Connection::Beside; // only Beside has a place in the layout
     int monitorInput = 17; // MonitorSwitch: which input it is, as the MCCS code: HDMI 1
-    bool viewOpen = false; // RemoteDesktop: its window is open; not saved
     floofy::SlaveStatus status;
 };
 
@@ -55,7 +54,6 @@ public:
         ScreenHeightRole,
         BesideRole,        // its connection is Connection::Beside, and so on
         RemoteDesktopRole,
-        ViewOpenRole,
     };
 
     using QAbstractListModel::QAbstractListModel;

@@ -4,36 +4,32 @@ import QtQuick.Templates as T
 import Bites.DesignSystem
 import Floofy
 
-// A slave's screen. While the window has the focus, the whole keyboard belongs to the slave.
-T.ApplicationWindow {
-    id: window
+// A slave's screen. While the picture has the focus, the whole keyboard belongs to the slave.
+Item {
+    id: page
 
     required property int slaveId
     required property string slaveName
-    readonly property bool fullScreen: visibility === Window.FullScreen
+    // Someone can see this page; otherwise the slave makes no pictures.
+    required property bool shown
+    // The window fills the display, with nothing but this page.
+    required property bool fullScreen
 
-    width: 1280
-    height: 760
-    minimumWidth: 480
-    minimumHeight: 320
-    visible: true
-    title: qsTr("%1 \u2013 Floofy").arg(slaveName)
-    color: Theme.color.bgCanvas
-    locale: Qt.locale("en_US")
-    transientParent: null // it goes its own way, whatever the main window does
-    onClosing: App.closeRemoteDesktop(slaveId)
+    signal fullScreenRequested(bool on)
+    signal minimizeRequested()
 
-    Connections {
-        target: App
-
-        function onRemoteDesktopRequested(id: int) {
-            if (id !== window.slaveId)
-                return
-            if (window.visibility === Window.Minimized)
-                window.showNormal()
-            window.raise()
-            window.requestActivate()
-        }
+    // The keyboard goes to the slave right away, as with a window that has just been opened.
+    onShownChanged: {
+        if (shown)
+            screen.forceActiveFocus()
+    }
+    Component.onCompleted: {
+        if (shown)
+            screen.forceActiveFocus()
+    }
+    onFullScreenChanged: {
+        bar.open = true
+        screen.forceActiveFocus()
     }
 
     // In full screen it hides, and slides in when the cursor rests at the top edge. A pane, so what
@@ -43,7 +39,7 @@ T.ApplicationWindow {
 
         property bool open: true
 
-        width: window.fullScreen ? Math.min(parent.width, 560) : parent.width
+        width: page.fullScreen ? Math.min(parent.width, 640) : parent.width
         height: barRow.implicitHeight + Theme.space.xs * 2
         x: (parent.width - width) / 2
         y: open ? 0 : -height
@@ -53,7 +49,7 @@ T.ApplicationWindow {
         }
 
         Behavior on y {
-            enabled: window.fullScreen
+            enabled: page.fullScreen
             BNumberAnimation {}
         }
 
@@ -73,9 +69,16 @@ T.ApplicationWindow {
             spacing: Theme.space.sm
 
             BText {
-                Layout.fillWidth: true
-                text: window.slaveName
+                text: page.slaveName
                 variant: "callout"
+            }
+            BText {
+                Layout.fillWidth: true
+                text: screen.status !== RemoteScreen.Showing ? ""
+                    : screen.focused ? qsTr("Your keyboard is on %1").arg(page.slaveName)
+                    : qsTr("Click the picture to type on %1").arg(page.slaveName)
+                variant: "footnote"
+                color: screen.focused ? Theme.color.accentText : Theme.color.labelSecondary
                 elide: Text.ElideRight
             }
             BText {
@@ -85,45 +88,36 @@ T.ApplicationWindow {
                 color: Theme.color.labelSecondary
             }
             BButton {
-                visible: window.fullScreen
+                visible: page.fullScreen
                 size: "sm"
                 variant: "ghost"
                 iconName: "minus"
                 Accessible.name: qsTr("Minimize")
-                onClicked: window.showMinimized()
+                onClicked: page.minimizeRequested()
             }
             BButton {
                 size: "sm"
                 variant: "ghost"
-                text: window.fullScreen ? qsTr("Exit full screen") : qsTr("Full screen")
-                onClicked: window.fullScreen ? window.showNormal() : window.showFullScreen()
-            }
-            BButton {
-                visible: window.fullScreen
-                size: "sm"
-                variant: "ghost"
-                iconName: "close"
-                Accessible.name: qsTr("Close")
-                onClicked: window.close()
+                text: page.fullScreen ? qsTr("Exit full screen") : qsTr("Full screen")
+                onClicked: page.fullScreenRequested(!page.fullScreen)
             }
         }
     }
 
     Timer {
         interval: 400
-        running: window.fullScreen && (bar.open ? !barHover.hovered && !screen.atTopEdge : screen.atTopEdge)
+        running: page.fullScreen && (bar.open ? !barHover.hovered && !screen.atTopEdge : screen.atTopEdge)
         onTriggered: bar.open = !bar.open
     }
-    onFullScreenChanged: bar.open = true
 
     RemoteScreen {
         id: screen
 
         anchors.fill: parent
-        anchors.topMargin: window.fullScreen ? 0 : bar.height
-        slaveId: window.slaveId
-        focused: window.active
-        paused: window.visibility === Window.Minimized
+        anchors.topMargin: page.fullScreen ? 0 : bar.height
+        slaveId: page.slaveId
+        focused: activeFocus && Window.active
+        paused: !page.shown
     }
 
     // What there is to say while there is no picture, or only an old one.
@@ -147,13 +141,13 @@ T.ApplicationWindow {
             text: {
                 switch (screen.status) {
                 case RemoteScreen.Protected:
-                    return qsTr("%1 shows a UAC prompt or its lock screen. To see and use those from here, turn on \u201cPrograms that run as administrator\u201d in Floofy's settings on %1.").arg(window.slaveName)
+                    return qsTr("%1 shows a UAC prompt or its lock screen. To see and use those from here, turn on \u201cPrograms that run as administrator\u201d in Floofy's settings on %1.").arg(page.slaveName)
                 case RemoteScreen.NoDisplay:
-                    return qsTr("%1 has no display that is on, so there is nothing to show.").arg(window.slaveName)
+                    return qsTr("%1 has no display that is on, so there is nothing to show.").arg(page.slaveName)
                 case RemoteScreen.Failed:
-                    return qsTr("The screen of %1 cannot be shown: Windows cannot capture it, or the video cannot be encoded or decoded.").arg(window.slaveName)
+                    return qsTr("The screen of %1 cannot be shown: Windows cannot capture it, or the video cannot be encoded or decoded.").arg(page.slaveName)
                 default:
-                    return qsTr("Connecting to %1\u2026").arg(window.slaveName)
+                    return qsTr("Connecting to %1\u2026").arg(page.slaveName)
                 }
             }
         }

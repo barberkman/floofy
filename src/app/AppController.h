@@ -19,6 +19,7 @@
 #include <QTimer>
 #include <QVariantList>
 #include <QVariantMap>
+#include <QWindow>
 #include <QtQml/qqmlregistration.h>
 
 #include <optional>
@@ -47,6 +48,7 @@ class AppController : public QObject
 
     Q_PROPERTY(Role role READ role WRITE setRole NOTIFY roleChanged)
     Q_PROPERTY(QString receiveFolder READ receiveFolder NOTIFY receiveFolderChanged)
+    Q_PROPERTY(bool sidebarCollapsed READ sidebarCollapsed WRITE setSidebarCollapsed NOTIFY sidebarCollapsedChanged)
 
     // Files: the transfers, and the PCs a file can be sent to right now as {id, name}.
     Q_PROPERTY(TransferModel *transfers READ transfers CONSTANT)
@@ -102,6 +104,11 @@ public:
     Q_INVOKABLE void chooseReceiveFolder();
     Q_INVOKABLE void openReceiveFolder();
 
+    bool sidebarCollapsed() const { return m_sidebarCollapsed; }
+    void setSidebarCollapsed(bool collapsed);
+    // Unlike showMinimized(), a window that fills the display does so again afterwards.
+    Q_INVOKABLE void minimize(QWindow *window);
+
     TransferModel *transfers() { return &m_transfers; }
     QVariantList fileTargets() const;
     QVariantList pendingFiles() const;
@@ -144,16 +151,14 @@ public:
     Q_INVOKABLE void test(const QString &address, int port, const QString &key);
     Q_INVOKABLE void testSlave(int id);
 
-    // The window with that slave's screen; brought to the front when it is open already. It stays
-    // open while the slave is away.
+    // Goes to that slave's screen in the main window, also while the slave is away.
     Q_INVOKABLE void openRemoteDesktop(int id);
-    Q_INVOKABLE void closeRemoteDesktop(int id);
     // For RemoteScreen: how to reach the slave, or nothing while it is not connected; see
     // slaveConnectedChanged().
     std::optional<floofy::SlaveConfig> connectedSlave(int id) const;
     double roundTripMs(int id) const;
     void sendInput(const floofy::OutEvent &event);
-    void setRemoteFocus(int id, bool focused); // that slave's window got or lost the keyboard focus
+    void setRemoteFocus(int id, bool focused); // that slave's screen got or lost the keyboard focus
 
     QVariantList monitors() const;
     QRect layoutBounds() const;
@@ -192,6 +197,7 @@ public:
 signals:
     void roleChanged();
     void receiveFolderChanged();
+    void sidebarCollapsedChanged();
     void fileTargetsChanged();
     void pendingFilesChanged();
     // Something worth a toast; tone is a BToastHost tone.
@@ -212,7 +218,7 @@ signals:
     // for the tooltip.
     void summaryChanged(int state, const QString &detail);
     void slaveConnectedChanged(int id, bool connected);
-    void remoteDesktopRequested(int id); // open its window, or bring it to the front
+    void remoteDesktopRequested(int id); // show its screen
     void remoteDesktopsChanged(const QList<QPair<int, QString>> &slaves); // id and name
 
 private:
@@ -242,6 +248,7 @@ private:
     QSettings m_settings;
     Role m_role = Unset;
     QString m_receiveFolder;
+    bool m_sidebarCollapsed = false;
 
     QThread m_netThread;
     QThread m_bulkThread;
@@ -265,7 +272,7 @@ private:
 
     QList<QRect> m_monitors;
     int m_activeSlave = 0;
-    int m_remoteFocus = 0; // the slave whose window has the keyboard focus
+    int m_remoteFocus = 0; // the slave whose screen has the keyboard focus
 
     // The monitor shared with a slave. Talking to it is slow, so that happens in the pool, one
     // request at a time.
