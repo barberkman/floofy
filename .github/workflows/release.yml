@@ -2,8 +2,7 @@
 # to main. The release has a zip with Floofy.exe and all it needs; when it does not build or start
 # there is no release.
 #
-# Floofy is built with the QML design system, a repository of its own. While that one is private,
-# the secret QMLDESIGNSYSTEM_TOKEN has to hold a token that can read its contents.
+# Floofy is built with the QML design system, a public repository of its own.
 #
 # The version goes up from the latest vX.Y.Z tag, judged by the commits since that tag:
 #   - "BREAKING CHANGE" in a message, or a subject such as "feat!: ..."  -> major
@@ -90,7 +89,6 @@ jobs:
         uses: actions/checkout@v5
         with:
           repository: barberkman/qmldesignsystem
-          token: ${{ secrets.QMLDESIGNSYSTEM_TOKEN || github.token }}
           path: qmldesignsystem
 
       - name: Install Qt
