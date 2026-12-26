@@ -47,7 +47,14 @@ foreach(i RANGE ${last})
     endforeach()
 endforeach()
 
+# windeployqt only knows the options of the Qt modules that are installed.
+set(skip_modules "")
+execute_process(COMMAND "${WINDEPLOYQT}" --help OUTPUT_VARIABLE help COMMAND_ERROR_IS_FATAL ANY)
+if(help MATCHES "no-virtualkeyboard")
+    list(APPEND skip_modules --no-virtualkeyboard)
+endif()
+
 execute_process(
-    COMMAND "${WINDEPLOYQT}" --release --no-quick-import --no-translations --no-opengl-sw
-            --no-virtualkeyboard --skip-plugin-types qmltooling --dir "${DEPLOY_DIR}" "${EXE}" ${qml_plugins}
+    COMMAND "${WINDEPLOYQT}" --release --no-quick-import --no-translations --no-opengl-sw ${skip_modules}
+            --skip-plugin-types qmltooling --dir "${DEPLOY_DIR}" "${EXE}" ${qml_plugins}
     COMMAND_ERROR_IS_FATAL ANY)
