@@ -28,7 +28,7 @@ foreach(i RANGE ${last})
     file(TO_CMAKE_PATH "${path}" path)
     string(FIND "${path}" "${qt_qml_dir}/" position)
     if(NOT position EQUAL 0)
-        continue() # the app's own modules and Bites are compiled into the exe
+        continue() # the app's own module and the design system are compiled into the exe
     endif()
 
     # The module's own files only: its sub-folders are other modules.

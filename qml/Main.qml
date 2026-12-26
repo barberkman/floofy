@@ -2,7 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Templates as T
-import Bites.DesignSystem
+import QmlDesignSystem
 import Floofy
 
 T.ApplicationWindow {
@@ -14,18 +14,18 @@ T.ApplicationWindow {
     property int visibilityBefore: Window.Windowed // full screen
 
     readonly property var pages: [
-        { title: qsTr("Settings"), icon: "window" },
-        { title: qsTr("Files"), icon: "share" },
-        { title: qsTr("Sync"), icon: "copy" }
+        { title: qsTr("Settings"), icon: "settings" },
+        { title: qsTr("Files"), icon: "files" },
+        { title: qsTr("Sync"), icon: "folder-sync" }
     ]
 
     width: 940
     height: 700
     minimumWidth: 760
-    minimumHeight: 640 // the tallest dialog, "Edit slave", fits
+    minimumHeight: 680 // the tallest dialog, "Edit slave", fits
     visible: true
     title: qsTr("Floofy")
-    color: Theme.color.bgCanvas
+    color: Theme.color.canvas
     locale: Qt.locale("en_US")
 
     // Errors stay until closed; everything else fades out by itself.
@@ -70,24 +70,6 @@ T.ApplicationWindow {
             roleDialog.open()
     }
 
-    // An entry of the sidebar: just its icon while that is collapsed.
-    component SidebarItem: BNavItem {
-        id: item
-
-        property string title
-
-        Layout.fillWidth: true
-        text: App.sidebarCollapsed ? "" : title
-        Accessible.name: title
-
-        BToolTip {
-            x: item.width + Theme.space.xs
-            y: (item.height - implicitHeight) / 2
-            text: item.title
-            visible: App.sidebarCollapsed && item.hovered
-        }
-    }
-
     RowLayout {
         anchors.fill: parent
         spacing: 0
@@ -95,17 +77,16 @@ T.ApplicationWindow {
         Rectangle {
             id: sidebar
 
-            readonly property real iconWidth: Theme.size.iconSm + Theme.space.xxs + Theme.space.md * 2
-            property real shownWidth: App.sidebarCollapsed ? iconWidth + Theme.space.md * 2 : 200
+            property real shownWidth: App.sidebarCollapsed ? Theme.size.controlMd + Theme.space.md * 2 : 200
 
             Layout.fillHeight: true
             Layout.preferredWidth: shownWidth
             visible: !(window.fullScreen && window.remoteId !== 0)
-            color: Theme.color.bgSurface
+            color: Theme.color.surface
             clip: true
 
             Behavior on shownWidth {
-                BNumberAnimation {}
+                DsNumberAnimation {}
             }
 
             ColumnLayout {
@@ -118,15 +99,15 @@ T.ApplicationWindow {
                     Layout.bottomMargin: Theme.space.md
                     spacing: 0
 
-                    BText {
+                    DsText {
                         Layout.fillWidth: true
                         Layout.leftMargin: Theme.space.md
                         visible: !App.sidebarCollapsed
                         text: window.title
-                        variant: "headline"
+                        variant: "title"
                         elide: Text.ElideRight
                     }
-                    BButton {
+                    DsButton {
                         Layout.alignment: Qt.AlignHCenter
                         variant: "ghost"
                         iconName: App.sidebarCollapsed ? "chevron-right" : "chevron-left"
@@ -138,11 +119,13 @@ T.ApplicationWindow {
                 Repeater {
                     model: window.pages
 
-                    delegate: SidebarItem {
+                    delegate: DsNavItem {
                         required property var modelData
                         required property int index
 
-                        title: modelData.title
+                        Layout.fillWidth: true
+                        collapsed: App.sidebarCollapsed
+                        text: modelData.title
                         iconName: modelData.icon
                         selected: window.remoteId === 0 && window.currentIndex === index
                         onClicked: {
@@ -156,14 +139,16 @@ T.ApplicationWindow {
                 Repeater {
                     model: App.slaves
 
-                    delegate: SidebarItem {
+                    delegate: DsNavItem {
                         required property int slaveId
                         required property string name
                         required property bool remoteDesktop
 
                         visible: remoteDesktop && App.role === App.Master
-                        title: name
-                        iconName: "layout"
+                        Layout.fillWidth: true
+                        collapsed: App.sidebarCollapsed
+                        text: name
+                        iconName: "monitor"
                         selected: window.remoteId === slaveId
                         onClicked: App.openRemoteDesktop(slaveId)
                     }
@@ -172,7 +157,7 @@ T.ApplicationWindow {
                 Item { Layout.fillHeight: true }
             }
 
-            BDivider {
+            DsDivider {
                 anchors.right: parent.right
                 orientation: Qt.Vertical
                 height: parent.height
@@ -249,7 +234,7 @@ T.ApplicationWindow {
         id: roleDialog
     }
 
-    BToastHost {
+    DsToastHost {
         id: toasts
         anchors.fill: parent
     }

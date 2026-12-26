@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "qmldesignsystem": {
+      "command": "node",
+      "args": ["${CLAUDE_PROJECT_DIR:-.}/../qmldesignsystem/mcp/server.mjs"]
+    }
+  }
+}

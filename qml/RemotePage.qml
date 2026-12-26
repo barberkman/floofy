@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Templates as T
-import Bites.DesignSystem
+import QmlDesignSystem
 import Floofy
 
 // A slave's screen. While the picture has the focus, the whole keyboard belongs to the slave.
@@ -45,12 +45,12 @@ Item {
         y: open ? 0 : -height
         z: 1
         background: Rectangle {
-            color: Theme.color.bgSurface
+            color: Theme.color.surface
         }
 
         Behavior on y {
             enabled: page.fullScreen
-            BNumberAnimation {}
+            DsNumberAnimation {}
         }
 
         HoverHandler {
@@ -68,26 +68,26 @@ Item {
             anchors.bottomMargin: Theme.space.xs
             spacing: Theme.space.sm
 
-            BText {
+            DsText {
                 text: page.slaveName
-                variant: "callout"
+                variant: "small"
             }
-            BText {
+            DsText {
                 Layout.fillWidth: true
                 text: screen.status !== RemoteScreen.Showing ? ""
                     : screen.focused ? qsTr("Your keyboard is on %1").arg(page.slaveName)
                     : qsTr("Click the picture to type on %1").arg(page.slaveName)
-                variant: "footnote"
-                color: screen.focused ? Theme.color.accentText : Theme.color.labelSecondary
+                variant: "caption"
+                color: screen.focused ? Theme.color.accentText : Theme.color.textMuted
                 elide: Text.ElideRight
             }
-            BText {
+            DsText {
                 visible: screen.status === RemoteScreen.Showing && screen.framesPerSecond > 0
                 text: qsTr("%1 fps \u00b7 %2 ms").arg(screen.framesPerSecond).arg(screen.delay.toFixed(0))
-                variant: "footnote"
-                color: Theme.color.labelSecondary
+                variant: "caption"
+                color: Theme.color.textMuted
             }
-            BButton {
+            DsButton {
                 visible: page.fullScreen
                 size: "sm"
                 variant: "ghost"
@@ -95,7 +95,7 @@ Item {
                 Accessible.name: qsTr("Minimize")
                 onClicked: page.minimizeRequested()
             }
-            BButton {
+            DsButton {
                 size: "sm"
                 variant: "ghost"
                 text: page.fullScreen ? qsTr("Exit full screen") : qsTr("Full screen")
@@ -127,11 +127,11 @@ Item {
         width: Math.min(messageText.implicitWidth, screen.width * 0.8, 520) + Theme.space.xl * 2
         height: messageText.implicitHeight + Theme.space.lg * 2
         radius: Theme.radius.lg
-        color: Theme.color.bgElevated
-        border.width: Theme.size.strokeHairline
+        color: Theme.color.raised
+        border.width: Theme.size.hairline
         border.color: Theme.color.border
 
-        BText {
+        DsText {
             id: messageText
 
             anchors.centerIn: parent

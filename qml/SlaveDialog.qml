@@ -1,11 +1,11 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
-import Bites.DesignSystem
+import QmlDesignSystem
 import Floofy
 
 // Adds a slave or edits one. Test tries the values as typed, before anything is saved.
-BDialog {
+DsDialog {
     id: dialog
 
     property int slaveId: 0 // 0 while adding
@@ -49,11 +49,11 @@ BDialog {
     ColumnLayout {
         spacing: Theme.space.lg
 
-        BFormField {
+        DsFormField {
             Layout.fillWidth: true
             label: qsTr("Name")
 
-            BTextField {
+            DsTextField {
                 id: nameField
                 placeholderText: qsTr("Laptop")
             }
@@ -63,40 +63,40 @@ BDialog {
             Layout.fillWidth: true
             spacing: Theme.space.md
 
-            BFormField {
+            DsFormField {
                 Layout.fillWidth: true
                 Layout.alignment: Qt.AlignTop
                 label: qsTr("Address")
                 helperText: qsTr("Shown on the slave's Settings page.")
 
-                BTextField {
+                DsTextField {
                     id: addressField
                     placeholderText: "192.168.1.20"
                 }
             }
-            BFormField {
+            DsFormField {
                 Layout.preferredWidth: 120
                 Layout.alignment: Qt.AlignTop
                 label: qsTr("Port")
 
-                BTextField {
+                DsTextField {
                     id: portField
                     validator: IntValidator { bottom: 1; top: 65535 }
                 }
             }
         }
 
-        BFormField {
+        DsFormField {
             Layout.fillWidth: true
             label: qsTr("Key")
             helperText: qsTr("The same key as typed on the slave.")
 
-            BTextField {
+            DsTextField {
                 id: keyField
             }
         }
 
-        BFormField {
+        DsFormField {
             Layout.fillWidth: true
             label: qsTr("Its screen")
             helperText: [
@@ -105,7 +105,7 @@ BDialog {
                 qsTr("Is shown here in Floofy, with an entry in the sidebar.")
             ][connectionBox.currentIndex]
 
-            BSegmentedControl {
+            DsSegmentedControl {
                 id: connectionBox
 
                 // In the order of Connection in SlaveListModel.h.
@@ -114,12 +114,12 @@ BDialog {
             }
         }
 
-        BFormField {
+        DsFormField {
             Layout.fillWidth: true
             visible: connectionBox.currentIndex === 1
             label: qsTr("The slave's input on the monitor")
 
-            BComboBox {
+            DsComboBox {
                 id: inputBox
                 // The values are the input codes of the MCCS standard.
                 model: [
@@ -137,7 +137,7 @@ BDialog {
             Layout.fillWidth: true
             spacing: Theme.space.md
 
-            BButton {
+            DsButton {
                 Layout.alignment: Qt.AlignTop
                 variant: "secondary"
                 text: App.testing ? qsTr("Testing\u2026") : qsTr("Test connection")
@@ -147,11 +147,11 @@ BDialog {
                     App.test(addressField.text, parseInt(portField.text), keyField.text)
                 }
             }
-            BText {
+            DsText {
                 Layout.fillWidth: true
                 Layout.alignment: Qt.AlignVCenter
                 text: dialog.testMessage
-                variant: "callout"
+                variant: "small"
                 color: dialog.testOk ? Theme.color.successText : Theme.color.dangerText
                 wrapMode: Text.WordWrap
             }

@@ -1,11 +1,11 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
-import Bites.DesignSystem
+import QmlDesignSystem
 import Floofy
 
 // Adds a synced folder or edits one, on the master. The slave's folder is chosen on the slave.
-BDialog {
+DsDialog {
     id: dialog
 
     property string pairId // empty while adding
@@ -49,19 +49,19 @@ BDialog {
             Layout.fillWidth: true
             spacing: Theme.space.xxs
 
-            BText {
+            DsText {
                 text: row.title
-                variant: "subheadline"
+                variant: "strong"
             }
-            BText {
+            DsText {
                 Layout.fillWidth: true
                 text: row.description
-                variant: "footnote"
-                color: Theme.color.labelSecondary
+                variant: "caption"
+                color: Theme.color.textMuted
                 wrapMode: Text.WordWrap
             }
         }
-        BSwitch {
+        DsSwitch {
             id: rowSwitch
             Accessible.name: row.title
         }
@@ -74,22 +74,22 @@ BDialog {
             Layout.fillWidth: true
             spacing: Theme.space.md
 
-            BFormField {
+            DsFormField {
                 Layout.fillWidth: true
                 Layout.preferredWidth: 1 // both fields take half
                 label: qsTr("Name")
 
-                BTextField {
+                DsTextField {
                     id: nameField
                     placeholderText: qsTr("Work")
                 }
             }
-            BFormField {
+            DsFormField {
                 Layout.fillWidth: true
                 Layout.preferredWidth: 1
                 label: qsTr("Slave")
 
-                BComboBox {
+                DsComboBox {
                     id: slaveBox
                     model: App.slaves
                     textRole: "name"
@@ -98,20 +98,20 @@ BDialog {
             }
         }
 
-        BFormField {
+        DsFormField {
             Layout.fillWidth: true
             label: qsTr("Direction")
             helperText: directionControl.currentIndex === 0
                 ? qsTr("Files are copied from this PC to the slave. Nothing comes back.")
                 : qsTr("Files are copied from the slave to this PC. Nothing goes back.")
 
-            BSegmentedControl {
+            DsSegmentedControl {
                 id: directionControl
                 model: [qsTr("To the slave"), qsTr("From the slave")]
             }
         }
 
-        BFormField {
+        DsFormField {
             Layout.fillWidth: true
             label: qsTr("Folder on this PC")
             helperText: qsTr("The slave's folder is chosen on the slave, on its Sync page.")
@@ -120,14 +120,14 @@ BDialog {
             RowLayout {
                 spacing: Theme.space.sm
 
-                BTextField {
+                DsTextField {
                     Layout.fillWidth: true
                     readOnly: true
                     text: dialog.folder
                     placeholderText: qsTr("No folder chosen")
                     error: dialog.conflict.length > 0
                 }
-                BButton {
+                DsButton {
                     variant: "secondary"
                     text: qsTr("Choose")
                     Accessible.name: qsTr("Choose the folder on this PC")

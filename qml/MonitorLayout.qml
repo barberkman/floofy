@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import Bites.DesignSystem
+import QmlDesignSystem
 import Floofy
 
 // This PC's monitors and the slaves' screens, drawn to scale like Windows display settings.
@@ -37,17 +37,17 @@ Item {
             width: monitor.modelData.width * view.factor
             height: monitor.modelData.height * view.factor
             radius: Theme.radius.sm
-            color: Theme.color.fillSecondary
-            border.width: Theme.size.strokeHairline
+            color: Theme.color.fill
+            border.width: Theme.size.hairline
             border.color: Theme.color.border
 
-            BText {
+            DsText {
                 anchors.centerIn: parent
                 width: parent.width - Theme.space.sm * 2
                 horizontalAlignment: Text.AlignHCenter
                 text: monitor.shared ? qsTr("%1 / %2").arg(monitor.pcName).arg(App.sharedSlaveName) : monitor.pcName
-                variant: "callout"
-                color: Theme.color.labelSecondary
+                variant: "small"
+                color: Theme.color.textMuted
                 elide: Text.ElideRight
             }
         }
@@ -78,19 +78,19 @@ Item {
             width: slave.screenWidth * view.factor
             height: slave.screenHeight * view.factor
             radius: Theme.radius.sm
-            color: slave.connected ? Theme.color.accentSubtle : Theme.color.fillTertiary
-            border.width: Theme.size.strokeHairline
+            color: slave.connected ? Theme.color.accentSoft : Theme.color.sunken
+            border.width: Theme.size.hairline
             border.color: slave.connected || drag.active ? Theme.color.accent : Theme.color.border
 
             Accessible.name: qsTr("Screen of %1; drag to place it").arg(slave.name)
 
-            BText {
+            DsText {
                 anchors.centerIn: parent
                 width: parent.width - Theme.space.sm * 2
                 horizontalAlignment: Text.AlignHCenter
                 text: slave.name
-                variant: "callout"
-                color: slave.connected ? Theme.color.accentText : Theme.color.labelSecondary
+                variant: "small"
+                color: slave.connected ? Theme.color.accentText : Theme.color.textMuted
                 elide: Text.ElideRight
             }
 

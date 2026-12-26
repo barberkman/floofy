@@ -16,8 +16,9 @@ qt_standard_project_setup(REQUIRES 6.5)
 # All QML modules of the build land in one import directory so qmllint resolves them.
 set(QT_QML_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/qml")
 
-set(BITES_DIR "${CMAKE_SOURCE_DIR}/../bitesdesignsystem" CACHE PATH "Bites design system checkout")
-add_subdirectory("${BITES_DIR}/qml/Bites/DesignSystem" "${CMAKE_BINARY_DIR}/bites")
+# https://github.com/barberkman/qmldesignsystem
+set(QMLDESIGNSYSTEM_DIR "${CMAKE_SOURCE_DIR}/../qmldesignsystem" CACHE PATH "QML design system checkout")
+add_subdirectory("${QMLDESIGNSYSTEM_DIR}" "${CMAKE_BINARY_DIR}/qmldesignsystem")
 
 if(MSVC)
     add_compile_options(/utf-8 /permissive- /W3)
@@ -141,7 +142,7 @@ target_link_libraries(Floofy PRIVATE
     floofy_slave
     Qt6::Quick
     Qt6::Widgets
-    BitesDesignSystemplugin
+    qmldesignsystemplugin
     user32
     advapi32
     shell32
@@ -194,11 +195,13 @@ if(FLOOFY_WINDEPLOYQT AND FLOOFY_QMLIMPORTSCANNER)
         COMMAND "${CMAKE_COMMAND}" -E rm -rf "${FLOOFY_DEPLOY_DIR}"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${FLOOFY_DEPLOY_DIR}"
         COMMAND "${CMAKE_COMMAND}" -E copy "$<TARGET_FILE:Floofy>" "$<TARGET_FILE:FloofyService>" "${FLOOFY_DEPLOY_DIR}"
+        # The licence of the icons asks to be passed on with them.
+        COMMAND "${CMAKE_COMMAND}" -E copy "${QMLDESIGNSYSTEM_DIR}/src/icons/LICENSE" "${FLOOFY_DEPLOY_DIR}/LICENSE-icons.txt"
         COMMAND "${CMAKE_COMMAND}"
                 "-DSCANNER=${FLOOFY_QMLIMPORTSCANNER}"
                 "-DWINDEPLOYQT=${FLOOFY_WINDEPLOYQT}"
                 "-DQT_QML_DIR=${QT6_INSTALL_PREFIX}/${QT6_INSTALL_QML}"
-                "-DQML_ROOTS=${CMAKE_SOURCE_DIR}/qml|${BITES_DIR}/qml/Bites/DesignSystem"
+                "-DQML_ROOTS=${CMAKE_SOURCE_DIR}/qml|${QMLDESIGNSYSTEM_DIR}/src"
                 "-DDEPLOY_DIR=${FLOOFY_DEPLOY_DIR}"
                 "-DEXE=${FLOOFY_DEPLOY_DIR}/$<TARGET_FILE_NAME:Floofy>"
                 -P "${CMAKE_SOURCE_DIR}/cmake/DeployQt.cmake"

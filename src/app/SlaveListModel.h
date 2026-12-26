@@ -46,7 +46,7 @@ public:
         AddressRole,    // "192.168.1.20:47600"
         ConnectedRole,
         StatusTextRole, // "Connected", "Wrong key", ...
-        StatusToneRole, // a BBadge tone
+        StatusToneRole, // a DsBadge tone
         DetailRole,     // latency figures while connected
         ScreenXRole,    // where its screen sits in the layout
         ScreenYRole,

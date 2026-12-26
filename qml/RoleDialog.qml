@@ -1,9 +1,9 @@
 import QtQuick.Templates as T
-import Bites.DesignSystem
+import QmlDesignSystem
 import Floofy
 
 // Asked once, on the first start; the role can be changed later on the Settings page.
-BDialog {
+DsDialog {
     id: dialog
 
     title: qsTr("How will this PC be used?")
@@ -13,7 +13,7 @@ BDialog {
     closePolicy: T.Popup.NoAutoClose
     onAccepted: App.role = roleChoice.currentIndex === 0 ? App.Master : App.Slave
 
-    BSegmentedControl {
+    DsSegmentedControl {
         id: roleChoice
         model: [qsTr("Master"), qsTr("Slave")]
     }

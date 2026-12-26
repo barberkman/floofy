@@ -1,185 +1,121 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Layouts
-import QtQuick.Templates as T
-import Bites.DesignSystem
+import QmlDesignSystem
 import Floofy
 
-Item {
+DsPage {
     id: page
 
     readonly property bool master: App.role === App.Master
 
-    Flickable {
-        id: flickable
+    title: qsTr("Sync")
+    description: master
+        ? qsTr("Each folder is copied one way between this PC and a slave. Files that only the destination has are kept, unless the folder is set to delete them.")
+        : qsTr("The master decides which folders sync and which way. Choose this PC's folder for each.")
 
-        anchors.fill: parent
-        contentWidth: width
-        contentHeight: content.implicitHeight + Theme.space.xl + Theme.space.xxxl
-        boundsBehavior: Flickable.StopAtBounds
-        clip: true
-        T.ScrollBar.vertical: BScrollBar {}
+    DsSection {
+        title: qsTr("Synced folders")
+        actions: DsButton {
+            visible: page.master
+            variant: "secondary"
+            iconName: "plus"
+            text: qsTr("Add folder")
+            enabled: App.slaves.count > 0
+            onClicked: syncDialog.openFor("")
+        }
 
-        Column {
-            id: content
+        DsListItem {
+            visible: App.syncPairs.count === 0
+            text: qsTr("No synced folders")
+            subtitle: !page.master ? qsTr("They appear here while the master that set them up is connected.")
+                : App.slaves.count === 0 ? qsTr("Add a slave on the Settings page first.")
+                : qsTr("Add a folder here, then choose the other folder on the slave.")
+        }
 
-            x: Theme.space.xxl
-            y: Theme.space.xl
-            width: Math.min(flickable.width - Theme.space.xxl * 2, 720)
-            spacing: Theme.space.xxl
+        Repeater {
+            model: App.syncPairs
 
-            Column {
-                width: parent.width
-                spacing: Theme.space.xs
+            delegate: DsListItem {
+                id: row
 
-                BText {
-                    text: qsTr("Sync")
-                    variant: "largeTitle"
+                required property int index
+                required property string pairId
+                required property string name
+                required property string pathText
+                required property bool automatic
+                required property string statusText
+                required property string statusTone
+                required property bool hasFolder
+                required property bool canSync
+                required property bool held
+                required property int replaces
+                required property int deletes
+                required property bool deleteExtras
+                required property string destinationName
+
+                readonly property var toneLabels: ({
+                    "success": qsTr("Synced"),
+                    "warning": qsTr("Attention"),
+                    "danger": qsTr("Failed")
+                })
+
+                text: [row.name].concat(row.automatic ? qsTr("automatic") : [],
+                                        row.deleteExtras ? qsTr("deletes") : []).join(" \u00b7 ")
+                subtitle: row.pathText + "\n" + row.statusText
+                separator: row.index < App.syncPairs.count - 1
+
+                DsBadge {
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: row.statusTone !== "neutral"
+                    text: row.toneLabels[row.statusTone] ?? ""
+                    tone: row.statusTone
                 }
-                BText {
-                    width: parent.width
-                    text: page.master
-                        ? qsTr("Each folder is copied one way between this PC and a slave. Files that only the destination has are kept, unless the folder is set to delete them.")
-                        : qsTr("The master decides which folders sync and which way. Choose this PC's folder for each.")
-                    color: Theme.color.labelSecondary
-                    wrapMode: Text.WordWrap
-                }
-            }
-
-            Column {
-                width: parent.width
-                spacing: Theme.space.sm
-
-                RowLayout {
-                    width: parent.width
-                    spacing: Theme.space.sm
-
-                    BText {
-                        Layout.fillWidth: true
-                        text: qsTr("Synced folders")
-                        variant: "title3"
+                DsButton {
+                    anchors.verticalCenter: parent.verticalCenter
+                    size: "sm"
+                    variant: "secondary"
+                    text: row.hasFolder ? qsTr("Sync") : qsTr("Choose folder")
+                    enabled: !row.hasFolder || row.canSync
+                    onClicked: {
+                        if (!row.hasFolder)
+                            App.chooseSyncFolder(row.pairId)
+                        else if (row.held)
+                            confirmDialog.openFor(row.pairId, row.name, row.destinationName, row.replaces, row.deletes)
+                        else
+                            App.syncNow(row.pairId, false)
                     }
-                    BButton {
-                        visible: page.master
-                        variant: "secondary"
-                        iconName: "plus"
-                        text: qsTr("Add folder")
-                        enabled: App.slaves.count > 0
-                        onClicked: syncDialog.openFor("")
-                    }
                 }
+                DsButton {
+                    id: moreButton
 
-                BCard {
-                    width: parent.width
-                    padding: Theme.space.xs
+                    anchors.verticalCenter: parent.verticalCenter
+                    iconName: "ellipsis"
+                    variant: "ghost"
+                    size: "sm"
+                    Accessible.name: qsTr("Actions for %1").arg(row.name)
+                    onClicked: rowMenu.open()
 
-                    Column {
-                        width: parent.width
+                    DsMenu {
+                        id: rowMenu
 
-                        BListItem {
-                            visible: App.syncPairs.count === 0
-                            text: qsTr("No synced folders")
-                            subtitle: !page.master ? qsTr("They appear here while the master that set them up is connected.")
-                                : App.slaves.count === 0 ? qsTr("Add a slave on the Settings page first.")
-                                : qsTr("Add a folder here, then choose the other folder on the slave.")
-                            interactive: false
+                        x: moreButton.width - width
+                        y: moreButton.height + Theme.space.xs
+
+                        DsMenuItem {
+                            text: page.master ? qsTr("Edit") : qsTr("Change folder")
+                            iconName: "pencil"
+                            onTriggered: page.master ? syncDialog.openFor(row.pairId)
+                                                     : App.chooseSyncFolder(row.pairId)
                         }
-
-                        Repeater {
-                            model: App.syncPairs
-
-                            delegate: BListItem {
-                                id: row
-
-                                required property int index
-                                required property string pairId
-                                required property string name
-                                required property string pathText
-                                required property bool automatic
-                                required property string statusText
-                                required property string statusTone
-                                required property bool hasFolder
-                                required property bool canSync
-                                required property bool held
-                                required property int replaces
-                                required property int deletes
-                                required property bool deleteExtras
-                                required property string destinationName
-
-                                readonly property var toneLabels: ({
-                                    "success": qsTr("Synced"),
-                                    "warning": qsTr("Attention"),
-                                    "danger": qsTr("Failed")
-                                })
-
-                                text: [row.name].concat(row.automatic ? qsTr("automatic") : [],
-                                                        row.deleteExtras ? qsTr("deletes") : []).join(" \u00b7 ")
-                                subtitle: row.pathText + "\n" + row.statusText
-                                interactive: false
-                                separator: row.index < App.syncPairs.count - 1
-
-                                Row {
-                                    spacing: Theme.space.sm
-
-                                    BBadge {
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        visible: row.statusTone !== "neutral"
-                                        text: row.toneLabels[row.statusTone] ?? ""
-                                        tone: row.statusTone
-                                    }
-                                    BButton {
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        size: "sm"
-                                        variant: "secondary"
-                                        text: row.hasFolder ? qsTr("Sync") : qsTr("Choose folder")
-                                        enabled: !row.hasFolder || row.canSync
-                                        onClicked: {
-                                            if (!row.hasFolder)
-                                                App.chooseSyncFolder(row.pairId)
-                                            else if (row.held)
-                                                confirmDialog.openFor(row.pairId, row.name, row.destinationName, row.replaces, row.deletes)
-                                            else
-                                                App.syncNow(row.pairId, false)
-                                        }
-                                    }
-                                    BButton {
-                                        id: moreButton
-
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        iconName: "more"
-                                        variant: "ghost"
-                                        size: "sm"
-                                        Accessible.name: qsTr("Actions for %1").arg(row.name)
-                                        onClicked: rowMenu.open()
-
-                                        BMenu {
-                                            id: rowMenu
-
-                                            x: moreButton.width - width
-                                            y: moreButton.height + Theme.space.xs
-
-                                            BMenuItem {
-                                                text: page.master ? qsTr("Edit") : qsTr("Change folder")
-                                                iconName: "pencil"
-                                                onTriggered: page.master ? syncDialog.openFor(row.pairId)
-                                                                         : App.chooseSyncFolder(row.pairId)
-                                            }
-                                            BMenuSeparator {
-                                                visible: page.master
-                                                height: visible ? implicitHeight : 0
-                                            }
-                                            BMenuItem {
-                                                visible: page.master
-                                                height: visible ? implicitHeight : 0
-                                                text: qsTr("Remove")
-                                                iconName: "trash"
-                                                destructive: true
-                                                onTriggered: removeDialog.openFor(row.pairId, row.name)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                        DsMenuSeparator {
+                            visible: page.master
+                        }
+                        DsMenuItem {
+                            visible: page.master
+                            text: qsTr("Remove")
+                            iconName: "trash-2"
+                            destructive: true
+                            onTriggered: removeDialog.openFor(row.pairId, row.name)
                         }
                     }
                 }
@@ -192,7 +128,7 @@ Item {
     }
 
     // A pass stopped because it would replace or delete files: the direction or a folder may be wrong.
-    BDialog {
+    DsDialog {
         id: confirmDialog
 
         property string pairId
@@ -215,15 +151,15 @@ Item {
             .concat(replaces > 0 ? qsTr("Replaced by the source's version: %1.").arg(replaces) : [],
                     deletes > 0 ? qsTr("Moved to the Recycle Bin because the source does not have them: %1.").arg(deletes) : [])
             .join("\n")
-        iconName: deletes > 0 ? "trash" : "alert"
+        iconName: deletes > 0 ? "trash-2" : "triangle-alert"
         tone: deletes > 0 ? "danger" : "warning"
         acceptText: deletes > 0 ? qsTr("Sync and delete") : qsTr("Replace and sync")
         rejectText: qsTr("Cancel")
-        acceptVariant: deletes > 0 ? "destructive" : "primary"
+        acceptVariant: deletes > 0 ? "danger" : "primary"
         onAccepted: App.syncNow(pairId, true)
     }
 
-    BDialog {
+    DsDialog {
         id: removeDialog
 
         property string pairId
@@ -237,11 +173,11 @@ Item {
 
         title: qsTr("Remove %1?").arg(pairName)
         text: qsTr("The two folders stop syncing. The files in both stay where they are.")
-        iconName: "trash"
+        iconName: "trash-2"
         tone: "danger"
         acceptText: qsTr("Remove")
         rejectText: qsTr("Cancel")
-        acceptVariant: "destructive"
+        acceptVariant: "danger"
         onAccepted: App.removeSyncPair(pairId)
     }
 }

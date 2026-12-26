@@ -17,7 +17,7 @@
 #include "QmlTestAgent.h"
 #endif
 
-Q_IMPORT_QML_PLUGIN(Bites_DesignSystemPlugin)
+Q_IMPORT_QML_PLUGIN(QmlDesignSystemPlugin)
 
 int main(int argc, char *argv[])
 {

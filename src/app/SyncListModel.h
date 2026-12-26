@@ -46,7 +46,7 @@ public:
         PathTextRole,        // "D:\Work → Laptop: C:\Work"
         AutomaticRole,
         StatusTextRole,      // "Up to date · 14:32", "Copying 12 of 340", ...
-        StatusToneRole,      // a BBadge tone
+        StatusToneRole,      // a DsBadge tone
         HasFolderRole,       // this PC's folder is chosen
         CanSyncRole,         // connected, both folders chosen and no pass running
         HeldRole,            // the last pass stopped to ask before ...
