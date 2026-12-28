@@ -230,6 +230,7 @@ T.ApplicationWindow {
                                 window.showToast(qsTr("To make the desktop of %1 fit this window, turn on \u201cVirtual display\u201d in Floofy's settings there.").arg(remote.name), "neutral")
                             remote.toldAboutDisplay = true
                         }
+                        onDisplayFailed: window.showToast(qsTr("%1 could not make its desktop fit this window.").arg(remote.name), "danger")
                     }
 
                     Timer {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/OutQueue.h"
+#include "core/Protocol.h"
 
 #include <QImage>
 #include <QQuickItem>

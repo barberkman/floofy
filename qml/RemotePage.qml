@@ -20,8 +20,9 @@ Item {
     signal fullScreenRequested(bool on)
     signal minimizeRequested()
     signal closeRequested() // disconnect, and show a page again
-    // The desktop should fit the window, but the slave has no virtual display.
+    // The desktop should fit the window, but the slave has no virtual display, or could not use it.
     signal displayMissing()
+    signal displayFailed()
 
     // The keyboard goes to the slave right away, as with a window that has just been opened.
     onShownChanged: {
@@ -195,6 +196,8 @@ Item {
         onDisplayStatusChanged: {
             if (displayStatus === RemoteScreen.DisplayNotInstalled && mode !== RemoteScreen.OwnScreen)
                 page.displayMissing()
+            else if (displayStatus === RemoteScreen.DisplayFailed)
+                page.displayFailed()
         }
     }
 

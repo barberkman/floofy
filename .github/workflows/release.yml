@@ -129,7 +129,7 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
-          for file in Floofy.exe FloofyService.exe Qt6Core.dll; do
+          for file in Floofy.exe FloofyService.exe Qt6Core.dll display/FloofyDisplay.inf display/FloofyDisplay.cat; do
             if [ ! -f "build/deploy/Floofy/$file" ]; then
               echo "::error::The build has no $file."
               exit 1
