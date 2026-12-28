@@ -37,6 +37,7 @@ qt_add_library(floofy_core STATIC
     src/core/Shortcut.h src/core/Shortcut.cpp
     src/core/SwitchLogic.h src/core/SwitchLogic.cpp
     src/core/Clock.h
+    src/core/Release.h src/core/Release.cpp
     src/core/ViewSize.h
     src/net/Types.h
     src/net/Link.h src/net/Link.cpp
@@ -44,6 +45,7 @@ qt_add_library(floofy_core STATIC
     src/net/MasterHub.h src/net/MasterHub.cpp
     src/net/SlaveSession.h src/net/SlaveSession.cpp
     src/net/BulkListener.h src/net/BulkListener.cpp
+    src/net/Updater.h src/net/Updater.cpp
     src/net/ViewClient.h src/net/ViewClient.cpp
     src/net/ViewServer.h src/net/ViewServer.cpp
     src/sync/SyncPlan.h src/sync/SyncPlan.cpp
@@ -237,6 +239,8 @@ foreach(test_name
         tst_outqueue
         tst_layout
         tst_viewsize
+        tst_release
+        tst_updater
         tst_shortcut
         tst_switchlogic
         tst_syncplan
