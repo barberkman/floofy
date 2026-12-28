@@ -1,0 +1,77 @@
+;
+; FloofyDisplay.inf
+;
+; stampinf fills in $ARCH$, $UMDFVERSION$ and DriverVer while the driver is built.
+
+[Version]
+PnpLockdown=1
+Signature="$Windows NT$"
+ClassGUID = {4D36E968-E325-11CE-BFC1-08002BE10318}
+Class = Display
+ClassVer = 2.0
+Provider=%ManufacturerName%
+CatalogFile=FloofyDisplay.cat
+DriverVer = 12/28/2026,1.0.0.0
+
+[Manufacturer]
+%ManufacturerName%=Standard,NTamd64
+
+[Standard.NTamd64]
+%DeviceName%=FloofyDisplay_Install, Root\Floofy\Display
+
+[SourceDisksFiles]
+FloofyDisplay.dll=1
+
+[SourceDisksNames]
+1 = %DiskName%
+
+; =================== UMDF Device ==================================
+
+[FloofyDisplay_Install.NT]
+CopyFiles=UMDriverCopy
+
+; Only SYSTEM, administrators and whoever is signed in at this PC may add displays.
+[FloofyDisplay_Install.NT.hw]
+AddReg = FloofyDisplay_HardwareDeviceSettings
+
+[FloofyDisplay_HardwareDeviceSettings]
+HKR,, "UpperFilters",  %REG_MULTI_SZ%, "IndirectKmd"
+HKR, "WUDF", "DeviceGroupId", %REG_SZ%, "FloofyDisplayGroup"
+HKR,, "Security",, "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;IU)"
+
+[FloofyDisplay_Install.NT.Services]
+AddService=WUDFRd,0x000001fa,WUDFRD_ServiceInstall
+
+[FloofyDisplay_Install.NT.Wdf]
+UmdfService=FloofyDisplay,FloofyDisplay_Install
+UmdfServiceOrder=FloofyDisplay
+UmdfKernelModeClientPolicy = AllowKernelModeClients
+
+[FloofyDisplay_Install]
+UmdfLibraryVersion=2.25.0
+ServiceBinary=%12%\UMDF\FloofyDisplay.dll
+UmdfExtensions = IddCx0102
+
+[WUDFRD_ServiceInstall]
+DisplayName = %WudfRdDisplayName%
+ServiceType = 1
+StartType = 3
+ErrorControl = 1
+ServiceBinary = %12%\WUDFRd.sys
+
+[DestinationDirs]
+UMDriverCopy=12,UMDF ; copy to drivers\umdf
+
+[UMDriverCopy]
+FloofyDisplay.dll
+
+; =================== Generic ==================================
+
+[Strings]
+ManufacturerName="Floofy"
+DiskName = "Floofy Display Installation Disk"
+DeviceName="Floofy Virtual Display"
+WudfRdDisplayName="Windows Driver Foundation - User-mode Driver Framework Reflector"
+
+REG_MULTI_SZ   = 0x00010000
+REG_SZ         = 0x00000000
