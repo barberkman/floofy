@@ -37,6 +37,7 @@ namespace {
 constexpr int kTimeoutMs = 30000;
 constexpr int kTooSlowMs = 2000;
 int s_failures = 0;
+bool s_captures = false; // this PC can capture its own monitor at all
 
 void report(bool ok, const QString &what)
 {
@@ -146,7 +147,8 @@ bool show(VirtualDisplay &display, const ViewRequest &view, int others)
     else
         report(Screens::monitors().size() == others + 1, "  the others are on");
     report(mainScale() == view.scale, QString("  the scale is %1 %").arg(mainScale()));
-    report(canCapture(size), "  it can be captured");
+    if (s_captures)
+        report(canCapture(size), "  it can be captured");
     return true;
 }
 
@@ -174,6 +176,8 @@ int main(int argc, char *argv[])
         report(false, "the driver is installed and running");
         return 1;
     }
+    s_captures = canCapture(mainMonitor().size());
+    std::printf("      %s\n", s_captures ? "this PC can be captured" : "NOT CHECKED: whether it can be captured, as not even this PC's own monitor can");
     {
         VirtualDisplay display;
         if (!show(display, { ViewMode::FitBeside, 1320, 1062, 100, 60 }, others))

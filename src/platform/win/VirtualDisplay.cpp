@@ -17,6 +17,7 @@
 #include "../../../driver/FloofyDisplay.h"
 
 #include <algorithm>
+#include <climits>
 #include <iterator>
 #include <string>
 #include <vector>
@@ -32,7 +33,8 @@ constexpr int kPingMs = 1000;    // well within FloofyDisplay::kWatchdogSeconds
 constexpr int kPollMs = 50;      // while waiting for Windows
 constexpr int kArrivalMs = 3000; // until a new display can be used
 constexpr int kGoneMs = 2000;    // until a removed one is really gone
-constexpr int kInPlaceMs = 1000; // until a display must have its new size, else it is replaced
+constexpr int kInPlaceMs = 400;  // until a display must have its new size, else it is replaced
+constexpr int kRefusals = 3;     // in a row, and Windows is not asked again to resize a display in place
 constexpr int kStableMs = 300;   // an arrangement that lasts that long is there to stay, normally
 constexpr int kSettleMs = 5000;  // after a change Windows may still rearrange the displays that long
 constexpr int kWatchMs = 200;    // how often to look meanwhile
@@ -464,12 +466,12 @@ public:
         const bool sameMode = m_current && m_view.width == view.width && m_view.height == view.height && m_view.refresh == view.refresh;
         bool ok = false;
         if (sameMode) {
-            ok = settle(*m_current, view, kArrivalMs);
-        } else if (m_current && m_resizes) {
+            ok = isArranged(*m_current, view) || settle(*m_current, view, kArrivalMs);
+        } else if (m_current && m_refusals < kRefusals) {
+            // Windows does not take every size like that, or none at all, depending on its version.
             how = "resized";
-            ok = m_driver.resize(*m_current, view) && settle(*m_current, view, kInPlaceMs);
-            // Not every Windows does that, so from now on there is a new display for a new size.
-            m_resizes = ok;
+            ok = m_driver.resize(*m_current, view) && settle(*m_current, view, kArrivalMs, kInPlaceMs);
+            m_refusals = ok ? 0 : m_refusals + 1;
         }
         if (!ok && !sameMode) {
             how = m_current ? "replaced" : "added";
@@ -519,7 +521,7 @@ public:
         // the user who changes something.
         if (isSettling() && !isArranged(*m_current, m_view)) {
             qInfo().noquote() << "Windows has rearranged the displays:" << describeDisplays();
-            settle(*m_current, m_view, kInPlaceMs);
+            settle(*m_current, m_view, kPingMs);
         }
         return true;
     }
@@ -538,27 +540,33 @@ private:
         return true;
     }
 
-    // Arranges the displays until they stay like that.
-    bool settle(const Identity &display, const ViewRequest &view, int timeoutMs)
+    // Arranges the displays until they stay like that. Gives up early when they have not been like
+    // that once after firstMs.
+    bool settle(const Identity &display, const ViewRequest &view, int timeoutMs, int firstMs = INT_MAX)
     {
         LONG result = ERROR_SUCCESS;
         int attempts = 0;
-        QElapsedTimer stable;
-        const bool ok = waitUntil(timeoutMs, [&] {
+        bool seen = false;
+        QElapsedTimer timer, stable;
+        timer.start();
+        while (timer.elapsed() < (seen ? timeoutMs : std::min(timeoutMs, firstMs))) {
             if (isArranged(display, view)) {
+                seen = true;
                 if (!stable.isValid())
                     stable.start();
-                return stable.elapsed() >= kStableMs;
+                if (stable.elapsed() >= kStableMs)
+                    return true;
+            } else {
+                stable.invalidate();
+                m_touched = true;
+                // Exactly like that first. With changes allowed, Windows may take another size.
+                result = arrange(display, view, ++attempts % 4 == 0);
             }
-            stable.invalidate();
-            m_touched = true;
-            // Exactly like that first. With changes allowed, Windows may take another size.
-            result = arrange(display, view, ++attempts % 4 == 0);
-            return false;
-        });
-        if (!ok)
-            qWarning().noquote() << "The displays could not be arranged:" << result << "with" << describeDisplays();
-        return ok;
+            m_driver.ping();
+            Sleep(kPollMs);
+        }
+        qWarning().noquote() << "The displays could not be arranged:" << result << "with" << describeDisplays();
+        return false;
     }
 
     // Another display with the new size takes over before the old one goes, so the windows move
@@ -595,7 +603,7 @@ private:
     const Identity *m_current = nullptr;
     ViewRequest m_view; // of the current one
     bool m_touched = false; // the displays are not arranged as the user has them
-    bool m_resizes = true;
+    int m_refusals = 0;
     QElapsedTimer m_settled;
 };
 
