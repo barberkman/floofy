@@ -1,0 +1,76 @@
+# Builds Floofy and runs its tests for every push to a branch that is not main; main has the
+# release workflow. The built folder is kept for a week as the artifact "Floofy", to try it.
+name: Build
+
+on:
+  workflow_dispatch:
+  push:
+    branches-ignore: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Two jobs, so that neither waits for the other: the version to try, and the tests.
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [deploy, debug]
+    name: ${{ matrix.preset }}
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: bash
+        working-directory: floofy
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: floofy
+
+      # Next to floofy, where CMakeLists.txt looks for it.
+      - name: Get the QML design system
+        uses: actions/checkout@v5
+        with:
+          repository: barberkman/qmldesignsystem
+          path: qmldesignsystem
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: 6.7.3
+          arch: win64_msvc2019_64
+          cache: true
+
+      # The preset asks for Visual Studio 2019, which the runner does not have.
+      - name: Build
+        run: |
+          set -euo pipefail
+          export QTDIR="$QT_ROOT_DIR"
+          export VCPKG_ROOT="$VCPKG_INSTALLATION_ROOT"
+          cmake --preset windows -G "Visual Studio 17 2022"
+          cmake --build --preset ${{ matrix.preset }} -- -m
+
+      # Built on request only, so nothing else notices when they no longer compile.
+      - name: Build the manual checks
+        if: matrix.preset == 'debug'
+        run: cmake --build --preset debug --target check_injector check_remote check_video -- -m
+
+      - name: Test
+        if: matrix.preset == 'debug'
+        run: ctest --preset debug
+
+      - name: Lint the QML
+        if: matrix.preset == 'debug'
+        run: cmake --build --preset debug --target Floofy_qmllint
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.preset == 'deploy'
+        with:
+          name: Floofy
+          path: floofy/build/deploy
+          retention-days: 7

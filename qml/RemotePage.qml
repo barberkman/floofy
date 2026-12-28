@@ -17,6 +17,7 @@ Item {
 
     signal fullScreenRequested(bool on)
     signal minimizeRequested()
+    signal closeRequested() // disconnect, and show a page again
 
     // The keyboard goes to the slave right away, as with a window that has just been opened.
     onShownChanged: {
@@ -39,7 +40,7 @@ Item {
 
         property bool open: true
 
-        width: page.fullScreen ? Math.min(parent.width, 640) : parent.width
+        width: page.fullScreen ? Math.min(parent.width, 760) : parent.width
         height: barRow.implicitHeight + Theme.space.xs * 2
         x: (parent.width - width) / 2
         y: open ? 0 : -height
@@ -100,6 +101,21 @@ Item {
                 variant: "ghost"
                 text: page.fullScreen ? qsTr("Exit full screen") : qsTr("Full screen")
                 onClicked: page.fullScreenRequested(!page.fullScreen)
+            }
+            DsButton {
+                id: closeButton
+
+                size: "sm"
+                variant: "ghost"
+                iconName: "x"
+                Accessible.name: qsTr("Close the remote desktop")
+                onClicked: page.closeRequested()
+
+                DsToolTip {
+                    y: closeButton.height + Theme.space.xs // the bar is at the window's top edge
+                    visible: closeButton.hovered
+                    text: closeButton.Accessible.name
+                }
             }
         }
     }

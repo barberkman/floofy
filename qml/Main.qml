@@ -218,6 +218,10 @@ T.ApplicationWindow {
                         fullScreen: window.fullScreen
                         onFullScreenRequested: (on) => window.setFullScreen(on)
                         onMinimizeRequested: App.minimize(window)
+                        onCloseRequested: {
+                            window.remoteId = 0
+                            remote.kept = false
+                        }
                     }
 
                     Timer {
