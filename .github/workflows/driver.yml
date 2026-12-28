@@ -1,14 +1,20 @@
-# Builds and signs the virtual display driver in the folder "driver". Its artifact goes into
-# third_party/floofydisplay by hand, see driver/README.md.
+# Builds and signs the virtual display driver in the folder "driver", and commits the result to
+# third_party/floofydisplay on the same branch. See driver/README.md. Not on main: it gets the files
+# along with the change they were built from.
 name: Driver
 
 on:
   workflow_dispatch:
   push:
-    paths: [driver/**, .github/workflows/driver.yml]
+    branches-ignore: [main]
+    paths: [driver/**, '!driver/**.md', .github/workflows/driver.yml]
 
 permissions:
-  contents: read
+  contents: write
+
+concurrency:
+  group: driver-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   driver:
@@ -63,8 +69,8 @@ jobs:
           certutil -dump out\FloofyDisplay.cer
           Get-Content out\FloofyDisplay.inf | Select-String 'DriverVer|UmdfLibraryVersion|NTamd64'
 
-      # As Floofy does it, on the build machine: Windows must take the driver without test mode, and
-      # start it.
+      # Shows that the package and its signature are complete. Not that every Windows takes it: these
+      # machines run in test mode, which is less strict.
       - name: Try to install it
         run: |
           $ErrorActionPreference = 'Stop'
@@ -74,9 +80,20 @@ jobs:
           pnputil /add-driver out\FloofyDisplay.inf /install
           pnputil /enum-drivers | Select-String -Context 1, 6 'floofydisplay.inf'
 
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: FloofyDisplay
-          path: driver/out
-          retention-days: 30
+      # A push with this token starts no other workflow.
+      - name: Commit it
+        shell: bash
+        working-directory: .
+        run: |
+          set -euo pipefail
+          mkdir -p third_party/floofydisplay
+          for file in FloofyDisplay.dll FloofyDisplay.inf FloofyDisplay.cat FloofyDisplay.cer LICENSE.txt; do
+            find driver/out -maxdepth 1 -iname "$file" -exec cp {} "third_party/floofydisplay/$file" \;
+            test -f "third_party/floofydisplay/$file"
+          done
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add third_party/floofydisplay
+          git commit -m "Build the virtual display driver" -m "From the source at $GITHUB_SHA, by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          git pull --rebase origin "$GITHUB_REF_NAME"
+          git push origin "HEAD:$GITHUB_REF_NAME"
