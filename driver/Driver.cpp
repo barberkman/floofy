@@ -44,7 +44,9 @@ DWORD watchdogTimeout = FloofyDisplay::kWatchdogSeconds;
 DWORD watchdogCountdown = 0;
 std::thread watchdogThread;
 
-DWORD MaxVirtualMonitorCount = 10;
+// Floofy uses two in turn. With no more than that each one keeps its connector, so to Windows they are always the
+// same two monitors.
+DWORD MaxVirtualMonitorCount = 2;
 IDDCX_BITS_PER_COMPONENT SDRBITS = IDDCX_BITS_PER_COMPONENT_8;
 IDDCX_BITS_PER_COMPONENT HDRBITS = IDDCX_BITS_PER_COMPONENT_10;
 
@@ -1364,12 +1366,14 @@ NTSTATUS SudoVDAMonitorAssignSwapChain(IDDCX_MONITOR MonitorObject, const IDARG_
 	auto* pMonitorContextWrapper = WdfObjectGet_IndirectMonitorContextWrapper(MonitorObject);
 
 	if (preferredAdapterChanged) {
+		// Asked for once. A graphics card that cannot render would be refused forever, and then
+		// Windows takes the monitor away.
+		preferredAdapterChanged = false;
 		if (memcmp(&pInArgs->RenderAdapterLuid, &preferredAdapterLuid, sizeof(LUID))) {
 			IDARG_IN_ADAPTERSETRENDERADAPTER inArgs{preferredAdapterLuid};
 			IddCxAdapterSetRenderAdapter(pMonitorContextWrapper->pContext->m_Adapter, &inArgs);
 			return STATUS_GRAPHICS_INDIRECT_DISPLAY_ABANDON_SWAPCHAIN;
 		}
-		preferredAdapterChanged = false;
 	}
 
 	pMonitorContextWrapper->pContext->AssignSwapChain(MonitorObject, pInArgs->hSwapChain, pInArgs->RenderAdapterLuid, pInArgs->hNextSurfaceAvailable);
