@@ -1,6 +1,7 @@
 #include "RemoteScreen.h"
 
 #include "AppController.h"
+#include "core/ViewSize.h"
 #include "net/ViewClient.h"
 #include "platform/win/VideoDecoder.h"
 
@@ -10,6 +11,7 @@
 #include <QQuickWindow>
 #include <QSGRendererInterface>
 #include <QSGImageNode>
+#include <QScreen>
 
 #include <mutex>
 #include <optional>
@@ -17,8 +19,20 @@
 using namespace floofy;
 using Microsoft::WRL::ComPtr;
 
+namespace {
+// Changing displays takes the slave a moment, so it waits until the window has its final size.
+constexpr int kViewDelayMs = 400;
+}
+
 static_assert(int(RemoteScreen::Showing) == ScreenStatus::Showing && int(RemoteScreen::Protected) == ScreenStatus::Protected
               && int(RemoteScreen::NoDisplay) == ScreenStatus::NoDisplay && int(RemoteScreen::Failed) == ScreenStatus::Failed);
+static_assert(int(RemoteScreen::FitAlone) == ViewMode::FitAlone && int(RemoteScreen::FitBeside) == ViewMode::FitBeside
+              && int(RemoteScreen::OwnScreen) == ViewMode::OwnScreen);
+static_assert(int(RemoteScreen::DisplayUnknown) == floofy::DisplayStatus::Unknown
+              && int(RemoteScreen::DisplayNotInstalled) == floofy::DisplayStatus::NotInstalled
+              && int(RemoteScreen::DisplayOff) == floofy::DisplayStatus::Off
+              && int(RemoteScreen::DisplayOn) == floofy::DisplayStatus::On
+              && int(RemoteScreen::DisplayFailed) == floofy::DisplayStatus::Failed);
 
 // The decoder's texture, as the render thread gets to see it.
 struct RemoteScreen::SharedPicture
@@ -50,6 +64,7 @@ public:
                 const QRect screen(state.x, state.y, state.width, state.height);
                 item->setStatus(state.status >= Showing && state.status <= Failed ? Status(state.status) : Failed,
                                 screen.isEmpty() ? item->m_screen : screen);
+                item->setDisplayStatus(state.display <= DisplayFailed ? DisplayStatus(state.display) : DisplayFailed);
             });
         });
         connect(&m_client, &ViewClient::cursorChanged, this, [this](const CursorShape &cursor) {
@@ -69,6 +84,8 @@ public:
         start();
     }
     void setPaused(bool paused) { m_client.setPaused(paused); }
+    void setView(const ViewRequest &view) { m_client.setView(view); }
+    void leave() { m_client.leave(); }
 
 private:
     template <class Function> void tell(Function function)
@@ -248,6 +265,9 @@ RemoteScreen::RemoteScreen(QQuickItem *parent)
     , m_picture(std::make_shared<SharedPicture>())
     , m_worker(new Worker(this, m_picture))
 {
+    m_viewTimer.setSingleShot(true);
+    m_viewTimer.setInterval(kViewDelayMs);
+    connect(&m_viewTimer, &QTimer::timeout, this, &RemoteScreen::requestView);
     setFlag(ItemHasContents);
     setAcceptedMouseButtons(Qt::AllButtons);
     setAcceptHoverEvents(true);
@@ -262,6 +282,7 @@ RemoteScreen::~RemoteScreen()
     setFocused(false);
     m_hovered = false;
     updateEntered();
+    QMetaObject::invokeMethod(m_worker, [worker = m_worker] { worker->leave(); });
     m_thread.quit();
     m_thread.wait();
 }
@@ -274,7 +295,60 @@ void RemoteScreen::componentComplete()
         if (id == m_slaveId)
             follow(connected);
     });
+    requestView(); // it has its size already, unless the window is just opening
     follow(true);
+}
+
+void RemoteScreen::geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry)
+{
+    QQuickItem::geometryChange(newGeometry, oldGeometry);
+    if (newGeometry.size() != oldGeometry.size())
+        m_viewTimer.start();
+}
+
+void RemoteScreen::itemChange(ItemChange change, const ItemChangeData &value)
+{
+    QQuickItem::itemChange(change, value);
+    if (change == ItemDevicePixelRatioHasChanged || change == ItemSceneChange) // another monitor
+        m_viewTimer.start();
+}
+
+QSize RemoteScreen::area() const
+{
+    const qreal ratio = window() ? window()->effectiveDevicePixelRatio() : 1;
+    return QSize(int(width() * ratio), int(height() * ratio));
+}
+
+// Tells the slave how to look, if that is news.
+void RemoteScreen::requestView()
+{
+    // Hidden, the item may have any size. It asks when it is shown again.
+    if (!isComponentComplete() || !window() || m_paused || area().isEmpty())
+        return;
+    const ViewRequest view = viewRequestFor(quint8(m_mode), area(), window()->effectiveDevicePixelRatio(),
+                                            window()->screen() ? window()->screen()->refreshRate() : 60);
+    if (m_view && m_view->mode == view.mode && m_view->width == view.width && m_view->height == view.height
+        && m_view->scale == view.scale && m_view->refresh == view.refresh)
+        return;
+    m_view = view;
+    QMetaObject::invokeMethod(m_worker, [worker = m_worker, view] { worker->setView(view); });
+}
+
+void RemoteScreen::setMode(Mode mode)
+{
+    if (mode == m_mode)
+        return;
+    m_mode = mode;
+    requestView();
+    emit modeChanged();
+}
+
+void RemoteScreen::setDisplayStatus(DisplayStatus status)
+{
+    if (status == m_displayStatus)
+        return;
+    m_displayStatus = status;
+    emit displayStatusChanged();
 }
 
 void RemoteScreen::follow(bool connected)
@@ -299,6 +373,8 @@ void RemoteScreen::setPaused(bool paused)
         // It is hidden now, and Qt need not say that the cursor has left it.
         m_hovered = false;
         updateEntered();
+    } else {
+        m_viewTimer.start(); // the window may have another size than before
     }
     QMetaObject::invokeMethod(m_worker, [worker = m_worker, paused] { worker->setPaused(paused); });
     emit pausedChanged();
@@ -342,14 +418,14 @@ void RemoteScreen::setCursorShape(bool visible, const QImage &image, const QPoin
         setCursor(QCursor(QPixmap::fromImage(image), hotSpot.x(), hotSpot.y()));
 }
 
-// Where the picture goes: as large as fits, in the middle, on whole pixels so it stays sharp.
+// Where the picture goes: in the middle, on whole pixels so it stays sharp. See pictureSizeIn().
 QRectF RemoteScreen::pictureRect() const
 {
     if (m_screen.isEmpty() || !window())
         return QRectF();
     const qreal ratio = window()->effectiveDevicePixelRatio();
-    const QSize area(int(width() * ratio), int(height() * ratio));
-    const QSize size = m_screen.size().scaled(area, Qt::KeepAspectRatio);
+    const QSize area = this->area();
+    const QSize size = pictureSizeIn(area, m_screen.size());
     return QRectF((area.width() - size.width()) / 2 / ratio, (area.height() - size.height()) / 2 / ratio,
                   size.width() / ratio, size.height() / ratio);
 }

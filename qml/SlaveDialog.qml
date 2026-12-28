@@ -23,6 +23,7 @@ DsDialog {
         keyField.text = details.key ?? ""
         connectionBox.currentIndex = details.connection ?? 0
         inputBox.currentIndex = inputBox.indexOfValue(details.monitorInput ?? 17)
+        viewBox.currentIndex = details.viewMode ?? 0
         testMessage = ""
         open()
     }
@@ -34,7 +35,7 @@ DsDialog {
     acceptEnabled: valid
     onOpened: nameField.forceActiveFocus()
     onAccepted: App.saveSlave(slaveId, nameField.text, addressField.text, parseInt(portField.text), keyField.text,
-                              connectionBox.currentIndex, inputBox.currentValue)
+                              connectionBox.currentIndex, inputBox.currentValue, viewBox.currentIndex)
 
     Connections {
         target: App
@@ -130,6 +131,22 @@ DsDialog {
                 ]
                 textRole: "name"
                 valueRole: "code"
+            }
+        }
+
+        DsFormField {
+            Layout.fillWidth: true
+            visible: connectionBox.currentIndex === 2
+            label: qsTr("When it is shown")
+            helperText: viewBox.currentIndex === 2 ? qsTr("The picture is scaled to fit the window.")
+                      : qsTr("Needs \u201cVirtual display\u201d turned on in Floofy's settings there.")
+
+            DsComboBox {
+                id: viewBox
+
+                // In the order of Mode in RemoteScreen.h.
+                model: [qsTr("Fit the window, its monitor off"), qsTr("Fit the window, its monitor on"), qsTr("Its own screen size")]
+                Accessible.name: qsTr("When it is shown")
             }
         }
 

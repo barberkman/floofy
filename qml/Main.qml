@@ -189,12 +189,14 @@ T.ApplicationWindow {
                     required property int slaveId
                     required property string name
                     required property bool remoteDesktop
+                    required property int viewMode
                     readonly property bool available: remoteDesktop && App.role === App.Master
                     readonly property bool shown: available && window.remoteId === slaveId
                                                   && window.visibility !== Window.Hidden
                                                   && window.visibility !== Window.Minimized
                     // Stays connected for a while after it was shown, so coming back is instant.
                     property bool kept: false
+                    property bool toldAboutDisplay: false
 
                     anchors.fill: parent
                     visible: window.remoteId === slaveId
@@ -214,6 +216,7 @@ T.ApplicationWindow {
                     sourceComponent: RemotePage {
                         slaveId: remote.slaveId
                         slaveName: remote.name
+                        defaultMode: remote.viewMode
                         shown: remote.shown
                         fullScreen: window.fullScreen
                         onFullScreenRequested: (on) => window.setFullScreen(on)
@@ -221,6 +224,11 @@ T.ApplicationWindow {
                         onCloseRequested: {
                             window.remoteId = 0
                             remote.kept = false
+                        }
+                        onDisplayMissing: {
+                            if (!remote.toldAboutDisplay)
+                                window.showToast(qsTr("To make the desktop of %1 fit this window, turn on \u201cVirtual display\u201d in Floofy's settings there.").arg(remote.name), "neutral")
+                            remote.toldAboutDisplay = true
                         }
                     }
 

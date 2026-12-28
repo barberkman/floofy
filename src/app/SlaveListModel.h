@@ -27,6 +27,7 @@ struct SlaveEntry
     QSize screen{ 1920, 1080 }; // its screen size as last reported
     Connection connection = Connection::Beside; // only Beside has a place in the layout
     int monitorInput = 17; // MonitorSwitch: which input it is, as the MCCS code: HDMI 1
+    int viewMode = floofy::ViewMode::FitAlone; // RemoteDesktop: how it is shown at first
     floofy::SlaveStatus status;
 };
 
@@ -54,6 +55,7 @@ public:
         ScreenHeightRole,
         BesideRole,        // its connection is Connection::Beside, and so on
         RemoteDesktopRole,
+        ViewModeRole, // a RemoteScreen.Mode
     };
 
     using QAbstractListModel::QAbstractListModel;

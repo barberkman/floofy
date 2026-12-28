@@ -22,6 +22,10 @@ public:
     // One at a time; the outcome arrives through finished(). settingsPath: see Install::install().
     void install(const QString &settingsPath);
     void uninstall();
+    // The virtual display's driver, see DisplayInstall.h. It has nothing to do with the service, but
+    // the same program installs it.
+    void installDisplay();
+    void uninstallDisplay();
 
     // Follow the service's status and have it listen for the master, or not.
     void follow(bool listen);

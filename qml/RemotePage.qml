@@ -10,6 +10,8 @@ Item {
 
     required property int slaveId
     required property string slaveName
+    // How its screen is shown until the user picks another way in the bar.
+    required property int defaultMode
     // Someone can see this page; otherwise the slave makes no pictures.
     required property bool shown
     // The window fills the display, with nothing but this page.
@@ -18,6 +20,8 @@ Item {
     signal fullScreenRequested(bool on)
     signal minimizeRequested()
     signal closeRequested() // disconnect, and show a page again
+    // The desktop should fit the window, but the slave has no virtual display.
+    signal displayMissing()
 
     // The keyboard goes to the slave right away, as with a window that has just been opened.
     onShownChanged: {
@@ -89,6 +93,59 @@ Item {
                 color: Theme.color.textMuted
             }
             DsButton {
+                id: modeButton
+
+                visible: screen.status === RemoteScreen.Showing
+                size: "sm"
+                variant: "ghost"
+                iconName: "monitor"
+                text: qsTr("Display")
+                onClicked: modeMenu.open()
+
+                DsMenu {
+                    id: modeMenu
+
+                    // What it looks like now, which is not always what was picked.
+                    readonly property int shownMode: screen.displayStatus === RemoteScreen.DisplayNotInstalled
+                                                     ? RemoteScreen.OwnScreen : screen.mode
+
+                    function pick(mode: int) {
+                        screen.mode = mode
+                        screen.forceActiveFocus()
+                    }
+
+                    x: modeButton.width - width
+                    y: modeButton.height + Theme.space.xs
+
+                    DsMenuItem {
+                        T.ButtonGroup.group: modeGroup
+                        checkable: true
+                        checked: modeMenu.shownMode === RemoteScreen.FitAlone
+                        enabled: screen.displayStatus !== RemoteScreen.DisplayNotInstalled
+                        text: qsTr("Fit the window, its monitor off")
+                        onTriggered: modeMenu.pick(RemoteScreen.FitAlone)
+                    }
+                    DsMenuItem {
+                        T.ButtonGroup.group: modeGroup
+                        checkable: true
+                        checked: modeMenu.shownMode === RemoteScreen.FitBeside
+                        enabled: screen.displayStatus !== RemoteScreen.DisplayNotInstalled
+                        text: qsTr("Fit the window, its monitor on")
+                        onTriggered: modeMenu.pick(RemoteScreen.FitBeside)
+                    }
+                    DsMenuItem {
+                        T.ButtonGroup.group: modeGroup
+                        checkable: true
+                        checked: modeMenu.shownMode === RemoteScreen.OwnScreen
+                        text: qsTr("Its own screen size")
+                        onTriggered: modeMenu.pick(RemoteScreen.OwnScreen)
+                    }
+                }
+                T.ButtonGroup {
+                    id: modeGroup
+                }
+            }
+            DsButton {
                 visible: page.fullScreen
                 size: "sm"
                 variant: "ghost"
@@ -122,7 +179,7 @@ Item {
 
     Timer {
         interval: 400
-        running: page.fullScreen && (bar.open ? !barHover.hovered && !screen.atTopEdge : screen.atTopEdge)
+        running: page.fullScreen && (bar.open ? !barHover.hovered && !modeMenu.visible && !screen.atTopEdge : screen.atTopEdge)
         onTriggered: bar.open = !bar.open
     }
 
@@ -132,8 +189,13 @@ Item {
         anchors.fill: parent
         anchors.topMargin: page.fullScreen ? 0 : bar.height
         slaveId: page.slaveId
+        mode: page.defaultMode
         focused: activeFocus && Window.active
         paused: !page.shown
+        onDisplayStatusChanged: {
+            if (displayStatus === RemoteScreen.DisplayNotInstalled && mode !== RemoteScreen.OwnScreen)
+                page.displayMissing()
+        }
     }
 
     // What there is to say while there is no picture, or only an old one.

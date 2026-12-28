@@ -9,6 +9,7 @@
 #include "platform/win/MonitorInput.h"
 #include "platform/win/ScreenShare.h"
 #include "platform/win/Screens.h"
+#include "platform/win/VirtualDisplay.h"
 #include "sync/SyncPlan.h"
 #include "transfer/BulkHub.h"
 
@@ -73,6 +74,7 @@ AppController::AppController(const QString &dataDir, const QString &profile, QOb
         m_settings.remove("slaveKey"); // left over when Floofy ended while the service was being changed
         m_serviceOutdated = ServiceControl::outdated();
     }
+    m_displayInstalled = VirtualDisplay::isInstalled();
     m_slaveKey = m_settings.value("slaveKey").toString();
     m_slaves.load(m_settings);
     m_monitorShortcut = m_settings.value("monitorShortcut", "Ctrl+Alt+F10").toString();
@@ -452,10 +454,37 @@ void AppController::turnOffService()
     emit serviceChanged();
 }
 
+void AppController::turnOnDisplay()
+{
+    if (serviceBusy())
+        return;
+    m_serviceTask = ServiceTask::TurnOnDisplay;
+    m_service.installDisplay();
+    emit serviceChanged();
+}
+
+void AppController::turnOffDisplay()
+{
+    if (serviceBusy())
+        return;
+    m_serviceTask = ServiceTask::TurnOffDisplay;
+    m_service.uninstallDisplay();
+    emit serviceChanged();
+}
+
 void AppController::onServiceTaskFinished(bool ok, const QString &error)
 {
     const ServiceTask task = m_serviceTask;
     m_serviceTask = ServiceTask::None;
+    if (task == ServiceTask::TurnOnDisplay || task == ServiceTask::TurnOffDisplay) {
+        m_displayInstalled = VirtualDisplay::isInstalled();
+        if (!ok)
+            emit notify(tr("The virtual display was not changed: %1").arg(error), "danger");
+        else if (task == ServiceTask::TurnOnDisplay && !m_displayInstalled)
+            emit notify(tr("The virtual display is installed, but Windows did not start it."), "danger");
+        emit serviceChanged();
+        return;
+    }
     if (task == ServiceTask::TurnOn && ok) {
         // From here on only the service has the key. Any program of this user can read this file,
         // and with the key it could control what runs as administrator.
@@ -512,7 +541,7 @@ void AppController::setSharing(bool sharing)
 }
 
 int AppController::saveSlave(int id, const QString &name, const QString &address, int port, const QString &key,
-                             int connection, int monitorInput)
+                             int connection, int monitorInput, int viewMode)
 {
     SlaveEntry entry;
     if (const SlaveEntry *existing = m_slaves.find(id))
@@ -523,6 +552,7 @@ int AppController::saveSlave(int id, const QString &name, const QString &address
     entry.key = key;
     entry.connection = Connection(connection);
     entry.monitorInput = monitorInput;
+    entry.viewMode = viewMode;
     if (entry.id == 0) {
         // A new slave starts to the right of everything; drag it in the layout view to move it.
         const QRect bounds = layoutBounds();
@@ -801,7 +831,8 @@ QVariantMap AppController::slaveDetails(int id) const
     if (!entry)
         return {};
     return { { "name", entry->name }, { "address", entry->address }, { "port", entry->port }, { "key", entry->key },
-             { "connection", int(entry->connection) }, { "monitorInput", entry->monitorInput } };
+             { "connection", int(entry->connection) }, { "monitorInput", entry->monitorInput },
+             { "viewMode", entry->viewMode } };
 }
 
 void AppController::test(const QString &address, int port, const QString &key)

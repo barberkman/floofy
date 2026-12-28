@@ -289,6 +289,27 @@ DsPage {
         }
     }
 
+    DsSection {
+        visible: App.role === App.Slave
+        title: qsTr("Virtual display")
+        description: qsTr("Lets this PC's desktop take the size of the master's window while the master looks at it. Its own monitors come back afterwards.")
+
+        DsListItem {
+            text: qsTr("Fit the master's window")
+            subtitle: App.serviceBusy ? qsTr("Waiting for an administrator's approval\u2026")
+                    : App.displayInstalled ? qsTr("The display driver is installed.")
+                    : qsTr("Off. Turning it on installs Floofy's display driver, which needs an administrator's approval.")
+
+            DsButton {
+                size: "sm"
+                variant: App.displayInstalled ? "neutral" : "secondary"
+                text: App.displayInstalled ? qsTr("Turn off") : qsTr("Turn on")
+                enabled: !App.serviceBusy
+                onClicked: App.displayInstalled ? App.turnOffDisplay() : App.turnOnDisplay()
+            }
+        }
+    }
+
     SlaveDialog {
         id: slaveDialog
     }

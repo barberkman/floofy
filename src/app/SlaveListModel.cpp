@@ -83,6 +83,7 @@ QVariant SlaveListModel::data(const QModelIndex &index, int role) const
     case ScreenHeightRole: return entry.screen.height();
     case BesideRole: return entry.connection == Connection::Beside;
     case RemoteDesktopRole: return entry.connection == Connection::RemoteDesktop;
+    case ViewModeRole: return entry.viewMode;
     }
     return QVariant();
 }
@@ -103,6 +104,7 @@ QHash<int, QByteArray> SlaveListModel::roleNames() const
         { ScreenHeightRole, "screenHeight" },
         { BesideRole, "beside" },
         { RemoteDesktopRole, "remoteDesktop" },
+        { ViewModeRole, "viewMode" },
     };
 }
 
@@ -157,6 +159,7 @@ void SlaveListModel::load(QSettings &settings)
         const Connection old = settings.value("sharesMonitor").toBool() ? Connection::MonitorSwitch : Connection::Beside;
         entry.connection = Connection(settings.value("connection", int(old)).toInt());
         entry.monitorInput = settings.value("monitorInput", entry.monitorInput).toInt();
+        entry.viewMode = qBound(0, settings.value("viewMode", entry.viewMode).toInt(), int(floofy::ViewMode::OwnScreen));
         m_entries.append(entry);
         m_nextId = qMax(m_nextId, entry.id + 1);
     }
@@ -181,6 +184,7 @@ void SlaveListModel::save(QSettings &settings) const
         settings.setValue("screen", entry.screen);
         settings.setValue("connection", int(entry.connection));
         settings.setValue("monitorInput", entry.monitorInput);
+        settings.setValue("viewMode", entry.viewMode);
     }
     settings.endArray();
 }

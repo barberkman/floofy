@@ -124,6 +124,16 @@ void ServiceControl::uninstall()
     run("--uninstall");
 }
 
+void ServiceControl::installDisplay()
+{
+    run("--install-display");
+}
+
+void ServiceControl::uninstallDisplay()
+{
+    run("--uninstall-display");
+}
+
 void ServiceControl::run(const QString &arguments)
 {
     m_pool.start([this, arguments] {

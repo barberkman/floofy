@@ -591,14 +591,15 @@ void VirtualDisplay::run()
     InputDesktop desktop;
     Display display;
     std::optional<ViewRequest> wanted;
-    int attempts = 0; // left to show it
+    int attempts = 0;     // left to show it
+    bool missing = false; // it is wanted, but the driver is not installed
     for (;;) {
         bool changed = false;
         {
             std::unique_lock<std::mutex> lock(m_mutex);
             const auto awaited = [this] { return m_stop || m_changed || (m_hideAt && Clock::now() >= *m_hideAt); };
             // Without a display and without a plan there is nothing to do.
-            if (display.isShown() || attempts > 0 || m_hideAt) {
+            if (display.isShown() || attempts > 0 || missing || m_hideAt) {
                 Clock::time_point until = Clock::now() + std::chrono::milliseconds(kPingMs);
                 if (m_hideAt)
                     until = std::min(until, *m_hideAt);
@@ -618,8 +619,10 @@ void VirtualDisplay::run()
             wanted = m_wanted;
         }
 
-        if (changed)
+        if (changed || (missing && isInstalled())) {
             attempts = wanted ? kAttempts : 0;
+            missing = false;
+        }
         if (!wanted) {
             if (!changed)
                 continue;
@@ -631,6 +634,7 @@ void VirtualDisplay::run()
         if (attempts > 0) {
             if (!isInstalled()) {
                 attempts = 0;
+                missing = true;
                 emit statusChanged(DisplayStatus::NotInstalled);
                 continue;
             }

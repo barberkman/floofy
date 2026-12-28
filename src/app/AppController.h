@@ -84,7 +84,9 @@ class AppController : public QObject
     // While it is on it holds the key, and slaveKey is empty.
     Q_PROPERTY(bool serviceOn READ serviceOn NOTIFY serviceChanged)
     Q_PROPERTY(bool serviceOutdated READ serviceOutdated NOTIFY serviceChanged) // Floofy was updated, the service not yet
-    Q_PROPERTY(bool serviceBusy READ serviceBusy NOTIFY serviceChanged)
+    Q_PROPERTY(bool serviceBusy READ serviceBusy NOTIFY serviceChanged) // or the virtual display; one at a time
+    // The driver that lets a slave's desktop take the size of the master's window.
+    Q_PROPERTY(bool displayInstalled READ displayInstalled NOTIFY serviceChanged)
 
 public:
     enum Role { Unset, Master, Slave };
@@ -142,11 +144,11 @@ public:
 
     // id 0 adds a slave; otherwise the slave with that id is changed. Returns the id.
     // connection: a Connection. monitorInput: for MonitorSwitch, its input (MCCS code) on this
-    // PC's main display.
+    // PC's main display. viewMode: for RemoteDesktop, the RemoteScreen.Mode it is shown in at first.
     Q_INVOKABLE int saveSlave(int id, const QString &name, const QString &address, int port, const QString &key,
-                              int connection, int monitorInput);
+                              int connection, int monitorInput, int viewMode);
     Q_INVOKABLE void removeSlave(int id);
-    Q_INVOKABLE QVariantMap slaveDetails(int id) const; // name, address, port, key, connection, monitorInput
+    Q_INVOKABLE QVariantMap slaveDetails(int id) const; // what saveSlave() takes, by those names
     // One connection attempt; the outcome arrives through testFinished().
     Q_INVOKABLE void test(const QString &address, int port, const QString &key);
     Q_INVOKABLE void testSlave(int id);
@@ -182,10 +184,13 @@ public:
     bool serviceOn() const { return m_serviceOn; }
     bool serviceOutdated() const { return m_serviceOutdated; }
     bool serviceBusy() const { return m_serviceTask != ServiceTask::None; }
+    bool displayInstalled() const { return m_displayInstalled; }
     // Each of these makes Windows ask for an administrator's approval.
     Q_INVOKABLE void turnOnService(int port, const QString &key); // also to change the port or key
     Q_INVOKABLE void updateService();
     Q_INVOKABLE void turnOffService();
+    Q_INVOKABLE void turnOnDisplay();
+    Q_INVOKABLE void turnOffDisplay();
 
     // Emits summaryChanged() with the current state.
     void updateSummary();
@@ -301,10 +306,11 @@ private:
     QString m_slaveStatus;
     QString m_slaveStatusTone = "neutral";
 
-    enum class ServiceTask { None, TurnOn, Update, TurnOff };
+    enum class ServiceTask { None, TurnOn, Update, TurnOff, TurnOnDisplay, TurnOffDisplay };
     ServiceControl m_service;
     bool m_serviceOn = false;
     bool m_serviceOutdated = false;
+    bool m_displayInstalled = false;
     bool m_serviceReachable = false;
     ServiceTask m_serviceTask = ServiceTask::None; // waiting for the user's approval, or running
     int m_newPort = 0;  // what TurnOn is about to set
