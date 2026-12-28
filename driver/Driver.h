@@ -94,6 +94,7 @@ namespace Microsoft
 
 			void AssignSwapChain(const IDDCX_MONITOR& MonitorObject, const IDDCX_SWAPCHAIN& SwapChain, const LUID& RenderAdapter, const HANDLE& NewFrameEvent);
 			void UnassignSwapChain();
+			NTSTATUS Resize(const VirtualMonitorMode& mode);
 
 			IDDCX_MONITOR GetMonitor() const;
 

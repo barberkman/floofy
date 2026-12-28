@@ -1,6 +1,7 @@
 ;
-; SudoVDA.inf
+; FloofyDisplay.inf
 ;
+; stampinf fills in $ARCH$, $UMDFVERSION$ and DriverVer while the driver is built.
 
 [Version]
 PnpLockdown=1
@@ -9,46 +10,46 @@ ClassGUID = {4D36E968-E325-11CE-BFC1-08002BE10318}
 Class = Display
 ClassVer = 2.0
 Provider=%ManufacturerName%
-CatalogFile=sudovda.cat
-DriverVer= ; TODO: set DriverVer in stampinf property pages
+CatalogFile=FloofyDisplay.cat
+DriverVer=
 
 [Manufacturer]
 %ManufacturerName%=Standard,NT$ARCH$
 
 [Standard.NT$ARCH$]
-%DeviceName%=SudoVDA_Install, Root\SudoMaker\SudoVDA
-%DeviceName%=SudoVDA_Install, SudoVDA
+%DeviceName%=FloofyDisplay_Install, Root\Floofy\Display
 
 [SourceDisksFiles]
-SudoVDA.dll=1
+FloofyDisplay.dll=1
 
 [SourceDisksNames]
 1 = %DiskName%
 
 ; =================== UMDF Device ==================================
 
-[SudoVDA_Install.NT]
+[FloofyDisplay_Install.NT]
 CopyFiles=UMDriverCopy
 
-[SudoVDA_Install.NT.hw]
-AddReg = MyDevice_HardwareDeviceSettings
+; Only SYSTEM, administrators and whoever is signed in at this PC may add displays.
+[FloofyDisplay_Install.NT.hw]
+AddReg = FloofyDisplay_HardwareDeviceSettings
 
-[MyDevice_HardwareDeviceSettings]
+[FloofyDisplay_HardwareDeviceSettings]
 HKR,, "UpperFilters",  %REG_MULTI_SZ%, "IndirectKmd"
-HKR, "WUDF", "DeviceGroupId", %REG_SZ%, "SudoVDAGroup"
-HKR,, "Security",, "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;WD)"
+HKR, "WUDF", "DeviceGroupId", %REG_SZ%, "FloofyDisplayGroup"
+HKR,, "Security",, "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;IU)"
 
-[SudoVDA_Install.NT.Services]
+[FloofyDisplay_Install.NT.Services]
 AddService=WUDFRd,0x000001fa,WUDFRD_ServiceInstall
 
-[SudoVDA_Install.NT.Wdf]
-UmdfService=SudoVDA,SudoVDA_Install
-UmdfServiceOrder=SudoVDA
+[FloofyDisplay_Install.NT.Wdf]
+UmdfService=FloofyDisplay,FloofyDisplay_Install
+UmdfServiceOrder=FloofyDisplay
 UmdfKernelModeClientPolicy = AllowKernelModeClients
 
-[SudoVDA_Install]
+[FloofyDisplay_Install]
 UmdfLibraryVersion=$UMDFVERSION$
-ServiceBinary=%12%\UMDF\SudoVDA.dll
+ServiceBinary=%12%\UMDF\FloofyDisplay.dll
 UmdfExtensions = IddCx0102
 
 [WUDFRD_ServiceInstall]
@@ -62,15 +63,15 @@ ServiceBinary = %12%\WUDFRd.sys
 UMDriverCopy=12,UMDF ; copy to drivers\umdf
 
 [UMDriverCopy]
-SudoVDA.dll
+FloofyDisplay.dll
 
 ; =================== Generic ==================================
 
 [Strings]
-ManufacturerName="SudoMaker"
-DiskName = "SudoVDA Installation Disk"
-DeviceName="SudoMaker Virtual Display Adapter"
+ManufacturerName="Floofy"
+DiskName = "Floofy Display Installation Disk"
+DeviceName="Floofy Virtual Display"
 WudfRdDisplayName="Windows Driver Foundation - User-mode Driver Framework Reflector"
 
-REG_MULTI_SZ  = 0x00010000
-REG_SZ        = 0x00000000
+REG_MULTI_SZ   = 0x00010000
+REG_SZ         = 0x00000000

@@ -24,13 +24,12 @@ Environment:
 #include <thread>
 #include <mutex>
 
-#include <AdapterOption.h>
-#include <sudovda-ioctl.h>
+#include "AdapterOption.h"
+#include "FloofyDisplay.h"
 
 using namespace std;
 using namespace Microsoft::IndirectDisp;
 using namespace Microsoft::WRL;
-using namespace SUDOVDA;
 
 LUID preferredAdapterLuid{};
 bool preferredAdapterChanged = false;
@@ -41,7 +40,7 @@ std::list<IndirectMonitorContext*> monitorCtxList;
 
 bool isHDRSupported = false;
 bool testMode = false;
-DWORD watchdogTimeout = 3; // seconds
+DWORD watchdogTimeout = FloofyDisplay::kWatchdogSeconds;
 DWORD watchdogCountdown = 0;
 std::thread watchdogThread;
 
@@ -295,7 +294,7 @@ void LoadSettings() {
 	LONG lResult;
 
 	// Open the registry key
-	lResult = RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\SudoMaker\\SudoVDA", 0, KEY_READ, &hKey);
+	lResult = RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Floofy\\Display", 0, KEY_READ, &hKey);
 	if (lResult != ERROR_SUCCESS) {
 		return;
 	}
@@ -526,7 +525,7 @@ NTSTATUS SudoVDADeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT pDeviceInit)
 
 	Status = WdfDeviceCreateDeviceInterface(
 		Device,
-		&SUVDA_INTERFACE_GUID,
+		&FloofyDisplay::kInterface,
 		NULL
 	);
 
@@ -803,9 +802,9 @@ void IndirectDeviceContext::InitAdapter()
 	AdapterCaps.EndPointDiagnostics.TransmissionType = IDDCX_TRANSMISSION_TYPE_WIRED_OTHER;
 
 	// Declare your device strings for telemetry (required)
-	AdapterCaps.EndPointDiagnostics.pEndPointFriendlyName = L"SudoMaker Virtual Display Adapter";
-	AdapterCaps.EndPointDiagnostics.pEndPointManufacturerName = L"SudoMaker";
-	AdapterCaps.EndPointDiagnostics.pEndPointModelName = L"SudoVDA";
+	AdapterCaps.EndPointDiagnostics.pEndPointFriendlyName = L"Floofy Virtual Display";
+	AdapterCaps.EndPointDiagnostics.pEndPointManufacturerName = L"Floofy";
+	AdapterCaps.EndPointDiagnostics.pEndPointModelName = L"FloofyDisplay";
 
 	// Declare your hardware and firmware versions (required)
 	IDDCX_ENDPOINT_VERSION Version = {};
@@ -939,12 +938,8 @@ void IndirectMonitorContext::AssignSwapChain(const IDDCX_MONITOR& MonitorObject,
 		m_ProcessingThread.reset(new SwapChainProcessor(SwapChain, Device, NewFrameEvent));
 
 		//create an event to get notified new cursor data
-		HANDLE mouseEvent = CreateEventA(
-			nullptr, //TODO set proper SECURITY_ATTRIBUTES
-			false,
-			false,
-			"arbitraryMouseEventName"
-		);
+		// Nobody waits for it: the cursor's look comes from Desktop Duplication.
+		static const HANDLE mouseEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
 
 		if (!mouseEvent)
 		{
@@ -990,9 +985,9 @@ void IndirectMonitorContext::UnassignSwapChain()
 void IndirectDeviceContext::_TestCreateMonitor() {
 	auto connectorIndex = freeConnectorSlots.front();
 	std::string idx = std::to_string(connectorIndex);
-	std::string serialStr = "VDD2408";
+	std::string serialStr = "FLOOFY";
 	serialStr += idx;
-	std::string dispName = "SudoVDD #";
+	std::string dispName = "Floofy test ";
 	dispName += idx;
 	GUID containerId;
 	CoCreateGuid(&containerId);
@@ -1272,68 +1267,49 @@ NTSTATUS SudoVDAMonitorGetDefaultModes(IDDCX_MONITOR MonitorObject, const IDARG_
 	return STATUS_SUCCESS;
 }
 
+// The modes supported for frame processing and scan-out. These are typically not based on the monitor's descriptor and
+// instead are based on the static processing capability of the device. The OS will report the available set of modes for
+// a given output as the intersection of monitor modes with target modes.
+template <class Mode>
+static vector<Mode> TargetModesFor(const VirtualMonitorMode& preferred, Mode (*create)(DWORD Width, DWORD Height, DWORD VSync))
+{
+	vector<Mode> TargetModes;
+
+	float vsyncMultiplier = 1;
+	if (preferred.VSync) {
+		float fVSync = (float)preferred.VSync / 1000;
+		vsyncMultiplier = min(1.0f, (float)(fVSync / round(fVSync)));
+	}
+
+	for (const auto& mode : s_DefaultModes) {
+		auto vsyncTarget = mode.VSync;
+		if (vsyncMultiplier != 1 && !(vsyncTarget % 1000)) {
+			vsyncTarget = (DWORD)(vsyncTarget * vsyncMultiplier);
+		}
+		TargetModes.push_back(create(mode.Width, mode.Height, vsyncTarget));
+	}
+
+	if (preferred.Width) {
+		for (auto scale_factor : mode_scale_factors) {
+			auto width = preferred.Width * scale_factor / 100;
+			auto height = preferred.Height * scale_factor / 100;
+			TargetModes.push_back(create(width, height, preferred.VSync));
+			TargetModes.push_back(create(width, height, preferred.VSync * 2));
+		}
+	}
+
+	return TargetModes;
+}
+
 _Use_decl_annotations_
 NTSTATUS SudoVDAMonitorQueryModes(IDDCX_MONITOR MonitorObject, const IDARG_IN_QUERYTARGETMODES* pInArgs, IDARG_OUT_QUERYTARGETMODES* pOutArgs)
 {
-	UNREFERENCED_PARAMETER(MonitorObject);
-
-	pOutArgs->TargetModeBufferOutputCount = (UINT) std::size(s_DefaultModes);
 	auto* pMonitorContextWrapper = WdfObjectGet_IndirectMonitorContextWrapper(MonitorObject);
-	if (pMonitorContextWrapper->pContext->preferredMode.Width) {
-		pOutArgs->TargetModeBufferOutputCount += std::size(mode_scale_factors) * 2;
-	}
+	auto TargetModes = TargetModesFor<IDDCX_TARGET_MODE>(pMonitorContextWrapper->pContext->preferredMode, CreateIddCxTargetMode);
+
+	pOutArgs->TargetModeBufferOutputCount = (UINT) TargetModes.size();
 
 	if (pInArgs->TargetModeBufferInputCount >= pOutArgs->TargetModeBufferOutputCount) {
-		vector<IDDCX_TARGET_MODE> TargetModes;
-
-		auto width = pMonitorContextWrapper->pContext->preferredMode.Width;
-		auto height = pMonitorContextWrapper->pContext->preferredMode.Height;
-		auto vsync = pMonitorContextWrapper->pContext->preferredMode.VSync;
-
-		float vsyncMultiplier = 1;
-
-		{
-			float fVSync = (float)vsync / 1000;
-			vsyncMultiplier = fVSync / round(fVSync);
-			if (vsyncMultiplier > 1) {
-				vsyncMultiplier = 1;
-			}
-		}
-
-		// Create a set of modes supported for frame processing and scan-out. These are typically not based on the
-		// monitor's descriptor and instead are based on the static processing capability of the device. The OS will
-		// report the available set of modes for a given output as the intersection of monitor modes with target modes.
-
-		for (size_t i = 0; i < std::size(s_DefaultModes); i++) {
-			auto vsyncTarget = s_DefaultModes[i].VSync;
-			if (vsyncMultiplier != 1 && !(vsyncTarget % 1000)) {
-				vsyncTarget = (DWORD)(vsyncTarget * vsyncMultiplier);
-			}
-			TargetModes.push_back(CreateIddCxTargetMode(
-				s_DefaultModes[i].Width,
-				s_DefaultModes[i].Height,
-				vsyncTarget
-			));
-		}
-
-		for (uint8_t idx = 0; idx < std::size(mode_scale_factors); idx++) {
-			auto scalc_factor = mode_scale_factors[idx];
-			auto _width = width * scalc_factor / 100;
-			auto _height = height * scalc_factor / 100;
-
-			TargetModes.push_back(CreateIddCxTargetMode(
-				_width,
-				_height,
-				vsync
-			));
-
-			TargetModes.push_back(CreateIddCxTargetMode(
-				_width,
-				_height,
-				vsync * 2
-			));
-		}
-
 		copy(TargetModes.begin(), TargetModes.end(), pInArgs->pTargetModes);
 	} else if (pInArgs->TargetModeBufferInputCount != 0) {
 		return STATUS_BUFFER_TOO_SMALL;
@@ -1345,69 +1321,41 @@ NTSTATUS SudoVDAMonitorQueryModes(IDDCX_MONITOR MonitorObject, const IDARG_IN_QU
 _Use_decl_annotations_
 NTSTATUS SudoVDAMonitorQueryModes2(IDDCX_MONITOR MonitorObject, const IDARG_IN_QUERYTARGETMODES2* pInArgs, IDARG_OUT_QUERYTARGETMODES* pOutArgs)
 {
-	UNREFERENCED_PARAMETER(MonitorObject);
-
-	pOutArgs->TargetModeBufferOutputCount = (UINT) std::size(s_DefaultModes);
-
 	auto* pMonitorContextWrapper = WdfObjectGet_IndirectMonitorContextWrapper(MonitorObject);
+	auto TargetModes = TargetModesFor<IDDCX_TARGET_MODE2>(pMonitorContextWrapper->pContext->preferredMode, CreateIddCxTargetMode2);
 
-	if (pMonitorContextWrapper->pContext->preferredMode.Width) {
-		pOutArgs->TargetModeBufferOutputCount += std::size(mode_scale_factors) * 2;
-	}
+	pOutArgs->TargetModeBufferOutputCount = (UINT) TargetModes.size();
 
 	if (pInArgs->TargetModeBufferInputCount >= pOutArgs->TargetModeBufferOutputCount) {
-		vector<IDDCX_TARGET_MODE2> TargetModes;
-
-		auto width = pMonitorContextWrapper->pContext->preferredMode.Width;
-		auto height = pMonitorContextWrapper->pContext->preferredMode.Height;
-		auto vsync = pMonitorContextWrapper->pContext->preferredMode.VSync;
-
-		float vsyncMultiplier = 1;
-
-		{
-			float fVSync = (float)vsync / 1000;
-			vsyncMultiplier = fVSync / round(fVSync);
-			if (vsyncMultiplier > 1) {
-				vsyncMultiplier = 1;
-			}
-		}
-
-		for (size_t i = 0; i < std::size(s_DefaultModes); i++) {
-			auto vsyncTarget = s_DefaultModes[i].VSync;
-			if (vsyncMultiplier != 1 && !(vsyncTarget % 1000)) {
-				vsyncTarget = (DWORD)(vsyncTarget * vsyncMultiplier);
-			}
-			TargetModes.push_back(CreateIddCxTargetMode2(
-				s_DefaultModes[i].Width,
-				s_DefaultModes[i].Height,
-				vsyncTarget
-			));
-		}
-
-		for (uint8_t idx = 0; idx < std::size(mode_scale_factors); idx++) {
-			auto scalc_factor = mode_scale_factors[idx];
-			auto _width = width * scalc_factor / 100;
-			auto _height = height * scalc_factor / 100;
-
-			TargetModes.push_back(CreateIddCxTargetMode2(
-				_width,
-				_height,
-				vsync
-			));
-
-			TargetModes.push_back(CreateIddCxTargetMode2(
-				_width,
-				_height,
-				vsync * 2
-			));
-		}
-
 		copy(TargetModes.begin(), TargetModes.end(), pInArgs->pTargetModes);
 	} else if (pInArgs->TargetModeBufferInputCount != 0) {
 		return STATUS_BUFFER_TOO_SMALL;
 	}
 
 	return STATUS_SUCCESS;
+}
+
+// Reports another preferred mode for a monitor that is already there. A driver that can do HDR, as this one can since
+// IddCx 1.10, has to use the second version of the function.
+NTSTATUS IndirectMonitorContext::Resize(const VirtualMonitorMode& mode)
+{
+	preferredMode = mode;
+
+	if (isHDRSupported) {
+		auto TargetModes = TargetModesFor<IDDCX_TARGET_MODE2>(preferredMode, CreateIddCxTargetMode2);
+		IDARG_IN_UPDATEMODES2 inArgs = {};
+		inArgs.Reason = IDDCX_UPDATE_REASON_OTHER;
+		inArgs.TargetModeCount = (UINT) TargetModes.size();
+		inArgs.pTargetModes = TargetModes.data();
+		return IddCxMonitorUpdateModes2(m_Monitor, &inArgs);
+	}
+
+	auto TargetModes = TargetModesFor<IDDCX_TARGET_MODE>(preferredMode, CreateIddCxTargetMode);
+	IDARG_IN_UPDATEMODES inArgs = {};
+	inArgs.Reason = IDDCX_UPDATE_REASON_OTHER;
+	inArgs.TargetModeCount = (UINT) TargetModes.size();
+	inArgs.pTargetModes = TargetModes.data();
+	return IddCxMonitorUpdateModes(m_Monitor, &inArgs);
 }
 
 _Use_decl_annotations_
@@ -1477,6 +1425,16 @@ NTSTATUS SudoVDAMonitorSetGammaRamp(
 
 #pragma endregion
 
+static VirtualMonitorMode ModeOf(UINT width, UINT height, UINT refreshRate)
+{
+	return { width, height, refreshRate < 1000 ? refreshRate * 1000 : refreshRate };
+}
+
+static bool IsUsable(UINT width, UINT height, UINT refreshRate)
+{
+	return width >= 320 && width <= 8192 && height >= 200 && height <= 8192 && refreshRate > 0 && refreshRate <= 500000;
+}
+
 VOID SudoVDAIoDeviceControl(
 	_In_ WDFDEVICE Device,
 	_In_ WDFREQUEST Request,
@@ -1485,92 +1443,101 @@ VOID SudoVDAIoDeviceControl(
 	_In_ ULONG IoControlCode
 )
 {
+	UNREFERENCED_PARAMETER(OutputBufferLength); // WdfRequestRetrieve...Buffer check the lengths
+	UNREFERENCED_PARAMETER(InputBufferLength);
+
 	// Reset watchdog
-	if (IoControlCode != IOCTL_GET_WATCHDOG) {
-		watchdogCountdown = watchdogTimeout;
-	}
+	watchdogCountdown = watchdogTimeout;
 
 	NTSTATUS Status = STATUS_INVALID_DEVICE_REQUEST;
 	size_t bytesReturned = 0;
 
 	switch (IoControlCode) {
-	case IOCTL_ADD_VIRTUAL_DISPLAY: {
+	case FloofyDisplay::kAdd: {
 		if (freeConnectorSlots.empty()) {
 			Status = STATUS_TOO_MANY_NODES;
 			break;
 		}
 
-		if (InputBufferLength < sizeof(VIRTUAL_DISPLAY_ADD_PARAMS) || OutputBufferLength < sizeof(VIRTUAL_DISPLAY_ADD_OUT)) {
-			Status = STATUS_BUFFER_TOO_SMALL;
-			break;
-		}
-
-		PVIRTUAL_DISPLAY_ADD_PARAMS params;
-		PVIRTUAL_DISPLAY_ADD_OUT output;
-		Status = WdfRequestRetrieveInputBuffer(Request, sizeof(VIRTUAL_DISPLAY_ADD_PARAMS), (PVOID*)&params, NULL);
+		FloofyDisplay::Add* params;
+		Status = WdfRequestRetrieveInputBuffer(Request, sizeof(*params), (PVOID*)&params, NULL);
 		if (!NT_SUCCESS(Status)) {
 			break;
 		}
 
-		Status = WdfRequestRetrieveOutputBuffer(Request, sizeof(VIRTUAL_DISPLAY_ADD_OUT), (PVOID*)&output, NULL);
+		FloofyDisplay::Added* output;
+		Status = WdfRequestRetrieveOutputBuffer(Request, sizeof(*output), (PVOID*)&output, NULL);
 		if (!NT_SUCCESS(Status)) {
 			break;
 		}
+
+		if (!IsUsable(params->width, params->height, params->refreshRate)) {
+			Status = STATUS_INVALID_PARAMETER;
+			break;
+		}
+
+		std::lock_guard<std::mutex> lg(monitorListOp);
 
 		bool guidFound = false;
-
-		for (auto it = monitorCtxList.begin(); it != monitorCtxList.end(); ++it) {
-			auto* ctx = *it;
-			if (ctx->monitorGuid == params->MonitorGuid) {
-				guidFound = true;
-				output->AdapterLuid = ctx->adapterLuid;
-				output->TargetId = ctx->targetId;
-				bytesReturned = sizeof(VIRTUAL_DISPLAY_ADD_OUT);
-				break;
-			}
+		for (auto* ctx : monitorCtxList) {
+			guidFound = guidFound || ctx->monitorGuid == params->monitor;
 		}
-
 		if (guidFound) {
-			Status = STATUS_SUCCESS;
+			Status = STATUS_OBJECT_NAME_COLLISION;
 			break;
 		}
 
-		// Validate and add the virtual display
-		if (params->Width > 0 && params->Height > 0 && params->RefreshRate > 0) {
-			std::lock_guard<std::mutex> lg(monitorListOp);
+		// Input and output are the same buffer.
+		const FloofyDisplay::Add add = *params;
+		auto* pDeviceContextWrapper = WdfObjectGet_IndirectDeviceContextWrapper(Device);
+		const std::string serial(add.serial, strnlen(add.serial, sizeof(add.serial)));
+		const std::string name(add.name, strnlen(add.name, sizeof(add.name)));
+		uint8_t* edidData = generate_edid(add.monitor.Data1, serial.c_str(), name.c_str());
 
-			auto* pDeviceContextWrapper = WdfObjectGet_IndirectDeviceContextWrapper(Device);
-
-			IndirectMonitorContext* pMonitorContext;
-			uint8_t* edidData = generate_edid(params->MonitorGuid.Data1, params->SerialNumber, params->DeviceName);
-			VirtualMonitorMode preferredMode = {params->Width, params->Height, params->RefreshRate};
-			if (preferredMode.VSync < 1000) {
-				preferredMode.VSync *= 1000;
+		IndirectMonitorContext* pMonitorContext = nullptr;
+		Status = pDeviceContextWrapper->pContext->CreateMonitor(pMonitorContext, edidData, add.monitor, ModeOf(add.width, add.height, add.refreshRate));
+		if (!NT_SUCCESS(Status)) {
+			if (pMonitorContext) { // made, but Windows did not take it
+				freeConnectorSlots.push(pMonitorContext->connectorId);
+				monitorCtxList.remove(pMonitorContext);
+				WdfObjectDelete((WDFOBJECT)pMonitorContext->GetMonitor());
 			}
-			Status = pDeviceContextWrapper->pContext->CreateMonitor(pMonitorContext, edidData, params->MonitorGuid, preferredMode);
+			break;
+		}
 
-			if (!NT_SUCCESS(Status)) {
+		output->adapter = pMonitorContext->adapterLuid;
+		output->target = pMonitorContext->targetId;
+		bytesReturned = sizeof(*output);
+		break;
+	}
+	case FloofyDisplay::kResize: {
+		FloofyDisplay::Resize* params;
+		Status = WdfRequestRetrieveInputBuffer(Request, sizeof(*params), (PVOID*)&params, NULL);
+		if (!NT_SUCCESS(Status)) {
+			break;
+		}
+
+		if (!IsUsable(params->width, params->height, params->refreshRate)) {
+			Status = STATUS_INVALID_PARAMETER;
+			break;
+		}
+
+		Status = STATUS_NOT_FOUND;
+
+		std::lock_guard<std::mutex> lg(monitorListOp);
+
+		for (auto* ctx : monitorCtxList) {
+			if (ctx->monitorGuid == params->monitor) {
+				Status = ctx->Resize(ModeOf(params->width, params->height, params->refreshRate));
 				break;
 			}
-
-			output->AdapterLuid = pMonitorContext->adapterLuid;
-			output->TargetId = pMonitorContext->targetId;
-			bytesReturned = sizeof(VIRTUAL_DISPLAY_ADD_OUT);
-		}
-		else {
-			Status = STATUS_INVALID_PARAMETER;
 		}
 
 		break;
 	}
-	case IOCTL_REMOVE_VIRTUAL_DISPLAY: {
-		if (InputBufferLength < sizeof(VIRTUAL_DISPLAY_REMOVE_PARAMS)) {
-			Status = STATUS_BUFFER_TOO_SMALL;
-			break;
-		}
-
-		PVIRTUAL_DISPLAY_REMOVE_PARAMS params;
-		Status = WdfRequestRetrieveInputBuffer(Request, sizeof(VIRTUAL_DISPLAY_REMOVE_PARAMS), (PVOID*)&params, NULL);
+	case FloofyDisplay::kRemove: {
+		FloofyDisplay::Remove* params;
+		Status = WdfRequestRetrieveInputBuffer(Request, sizeof(*params), (PVOID*)&params, NULL);
 		if (!NT_SUCCESS(Status)) {
 			break;
 		}
@@ -1581,11 +1548,11 @@ VOID SudoVDAIoDeviceControl(
 
 		for (auto it = monitorCtxList.begin(); it != monitorCtxList.end(); ++it) {
 			auto* ctx = *it;
-			if (ctx->monitorGuid == params->MonitorGuid) {
-				// Remove the monitor
+			if (ctx->monitorGuid == params->monitor) {
+				// Remove the monitor. Off the list first: its context goes with it.
 				freeConnectorSlots.push(ctx->connectorId);
-				IddCxMonitorDeparture(ctx->GetMonitor());
 				monitorCtxList.erase(it);
+				IddCxMonitorDeparture(ctx->GetMonitor());
 				Status = STATUS_SUCCESS;
 				break;
 			}
@@ -1593,49 +1560,35 @@ VOID SudoVDAIoDeviceControl(
 
 		break;
 	}
-	case IOCTL_SET_RENDER_ADAPTER: {
-		PVIRTUAL_DISPLAY_SET_RENDER_ADAPTER_PARAMS params;
-		Status = WdfRequestRetrieveInputBuffer(Request, sizeof(VIRTUAL_DISPLAY_SET_RENDER_ADAPTER_PARAMS), (PVOID*)&params, NULL);
+	case FloofyDisplay::kSetRenderAdapter: {
+		FloofyDisplay::SetRenderAdapter* params;
+		Status = WdfRequestRetrieveInputBuffer(Request, sizeof(*params), (PVOID*)&params, NULL);
 		if (!NT_SUCCESS(Status)) {
 			break;
 		}
 
 		auto* pDeviceContextWrapper = WdfObjectGet_IndirectDeviceContextWrapper(Device);
 
-		preferredAdapterLuid = params->AdapterLuid;
-		pDeviceContextWrapper->pContext->SetRenderAdapter(params->AdapterLuid);
+		preferredAdapterLuid = params->adapter;
+		pDeviceContextWrapper->pContext->SetRenderAdapter(params->adapter);
 		preferredAdapterChanged = true;
 
 		break;
 	}
-	case IOCTL_GET_WATCHDOG: {
-		Status = STATUS_SUCCESS;
-		PVIRTUAL_DISPLAY_GET_WATCHDOG_OUT output;
-
-		Status = WdfRequestRetrieveOutputBuffer(Request, sizeof(VIRTUAL_DISPLAY_GET_WATCHDOG_OUT), (PVOID*)&output, NULL);
-		if (!NT_SUCCESS(Status)) {
-			break;
-		}
-
-		output->Timeout = watchdogTimeout;
-		output->Countdown = watchdogCountdown;
-		bytesReturned = sizeof(VIRTUAL_DISPLAY_GET_WATCHDOG_OUT);
-	}
-	case IOCTL_DRIVER_PING: {
+	case FloofyDisplay::kPing: {
 		Status = STATUS_SUCCESS;
 		break;
 	}
-	case IOCTL_GET_PROTOCOL_VERSION: {
-		Status = STATUS_SUCCESS;
-		PVIRTUAL_DISPLAY_GET_PROTOCOL_VERSION_OUT output;
-
-		Status = WdfRequestRetrieveOutputBuffer(Request, sizeof(VIRTUAL_DISPLAY_GET_PROTOCOL_VERSION_OUT), (PVOID*)&output, NULL);
+	case FloofyDisplay::kGetVersion: {
+		DWORD* output;
+		Status = WdfRequestRetrieveOutputBuffer(Request, sizeof(*output), (PVOID*)&output, NULL);
 		if (!NT_SUCCESS(Status)) {
 			break;
 		}
 
-		output->Version = VDAProtocolVersion;
-		bytesReturned = sizeof(VIRTUAL_DISPLAY_GET_PROTOCOL_VERSION_OUT);
+		*output = FloofyDisplay::kVersion;
+		bytesReturned = sizeof(*output);
+		break;
 	}
 	default:
 		break;

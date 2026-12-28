@@ -11,3 +11,7 @@ CMakeUserPresets.json
 
 # Output of patch.bat
 *.patch
+
+# The driver, built on the spot; what ships is in third_party/floofydisplay
+driver/build/
+driver/out/

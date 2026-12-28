@@ -1,0 +1,82 @@
+# Builds and signs the virtual display driver in the folder "driver". Its artifact goes into
+# third_party/floofydisplay by hand, see driver/README.md.
+name: Driver
+
+on:
+  workflow_dispatch:
+  push:
+    paths: [driver/**, .github/workflows/driver.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  driver:
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: driver
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build
+        run: |
+          $msbuild = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest `
+            -requires Microsoft.Component.MSBuild -find MSBuild\**\Bin\MSBuild.exe | Select-Object -First 1
+          & $msbuild FloofyDisplay.vcxproj /m /p:Configuration=Release /p:Platform=x64 /v:minimal
+          if ($LASTEXITCODE) { throw "msbuild ended with $LASTEXITCODE" }
+          Get-ChildItem build -Recurse -File | Where-Object FullName -notlike '*\obj\*' | Select-Object FullName, Length
+
+      # The private key cannot be exported, and is deleted as soon as the files are signed.
+      - name: Sign
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $kit = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Directory -Filter '10.*' |
+            Sort-Object Name -Descending
+          function Find-Tool($path) {
+            $found = $kit | ForEach-Object { Join-Path $_.FullName $path } | Where-Object { Test-Path $_ } | Select-Object -First 1
+            if (-not $found) { throw "$path was not found" }
+            $found
+          }
+          $inf2cat = Find-Tool 'x86\Inf2Cat.exe'
+          $signtool = Find-Tool 'x64\signtool.exe'
+
+          New-Item out -ItemType Directory | Out-Null
+          Copy-Item build\FloofyDisplay.dll, build\FloofyDisplay.inf, LICENSE.txt out
+
+          $certificate = New-SelfSignedCertificate -Type CodeSigningCert -CertStoreLocation Cert:\CurrentUser\My `
+            -Subject 'CN=Floofy virtual display (one-time key)' -HashAlgorithm sha256 -KeyLength 3072 `
+            -KeyExportPolicy NonExportable -NotAfter (Get-Date).AddYears(30) -TextExtension '2.5.29.19={critical}{text}ca=0'
+          try {
+            & $signtool sign /fd sha256 /s My /sha1 $certificate.Thumbprint out\FloofyDisplay.dll
+            if ($LASTEXITCODE) { throw 'The driver could not be signed' }
+            & $inf2cat /driver:out /os:10_X64 /uselocaltime /verbose
+            if ($LASTEXITCODE) { throw 'The catalog could not be made' }
+            & $signtool sign /fd sha256 /s My /sha1 $certificate.Thumbprint out\FloofyDisplay.cat
+            if ($LASTEXITCODE) { throw 'The catalog could not be signed' }
+            Export-Certificate -Cert $certificate -FilePath out\FloofyDisplay.cer | Out-Null
+          } finally {
+            Remove-Item "Cert:\CurrentUser\My\$($certificate.Thumbprint)" -DeleteKey
+          }
+          if (Test-Path "Cert:\CurrentUser\My\$($certificate.Thumbprint)") { throw 'The key is still there' }
+          certutil -dump out\FloofyDisplay.cer
+          Get-Content out\FloofyDisplay.inf | Select-String 'DriverVer|UmdfLibraryVersion|NTamd64'
+
+      # As Floofy does it, on the build machine: Windows must take the driver without test mode, and
+      # start it.
+      - name: Try to install it
+        run: |
+          $ErrorActionPreference = 'Stop'
+          bcdedit /enum '{current}' | Select-String testsigning
+          Import-Certificate out\FloofyDisplay.cer -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+          Import-Certificate out\FloofyDisplay.cer -CertStoreLocation Cert:\LocalMachine\TrustedPublisher | Out-Null
+          pnputil /add-driver out\FloofyDisplay.inf /install
+          pnputil /enum-drivers | Select-String -Context 1, 6 'floofydisplay.inf'
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: FloofyDisplay
+          path: driver/out
+          retention-days: 30
