@@ -81,13 +81,20 @@ target_link_libraries(floofy_slave PUBLIC floofy_core user32 cfgmgr32 d3d11 dxgi
 # ---------------------------------------------------------------------------
 qt_add_executable(FloofyService WIN32
     src/service/main.cpp
+    src/service/DisplayInstall.h src/service/DisplayInstall.cpp
     src/service/Helper.h src/service/Helper.cpp
     src/service/Install.h src/service/Install.cpp
     src/service/Service.h src/service/Service.cpp
     src/service/ServiceConfig.h src/service/ServiceConfig.cpp
     src/platform/win/ServiceNames.h
 )
-target_link_libraries(FloofyService PRIVATE floofy_slave advapi32 wtsapi32 shell32 ole32)
+target_link_libraries(FloofyService PRIVATE floofy_slave advapi32 cfgmgr32 crypt32 newdev setupapi shell32 ole32 wtsapi32)
+
+# The virtual display's driver, signed, where --install-display looks for it. See driver/README.md.
+set(FLOOFY_DISPLAY_DRIVER "${CMAKE_SOURCE_DIR}/third_party/floofydisplay")
+add_custom_command(TARGET FloofyService POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" -E copy_directory "${FLOOFY_DISPLAY_DRIVER}" "$<TARGET_FILE_DIR:FloofyService>/display"
+    VERBATIM)
 
 # ---------------------------------------------------------------------------
 # Application
@@ -198,6 +205,7 @@ if(FLOOFY_WINDEPLOYQT AND FLOOFY_QMLIMPORTSCANNER)
         COMMAND "${CMAKE_COMMAND}" -E rm -rf "${FLOOFY_DEPLOY_DIR}"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${FLOOFY_DEPLOY_DIR}"
         COMMAND "${CMAKE_COMMAND}" -E copy "$<TARGET_FILE:Floofy>" "$<TARGET_FILE:FloofyService>" "${FLOOFY_DEPLOY_DIR}"
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory "${FLOOFY_DISPLAY_DRIVER}" "${FLOOFY_DEPLOY_DIR}/display"
         # The licence of the icons asks to be passed on with them.
         COMMAND "${CMAKE_COMMAND}" -E copy "${QMLDESIGNSYSTEM_DIR}/src/icons/LICENSE" "${FLOOFY_DEPLOY_DIR}/LICENSE-icons.txt"
         COMMAND "${CMAKE_COMMAND}"
@@ -257,6 +265,12 @@ qt_add_executable(check_remote EXCLUDE_FROM_ALL
     tests/check_remote.cpp
 )
 target_link_libraries(check_remote PRIVATE floofy_slave)
+
+# Manual check that changes this PC's displays for a while; needs the virtual display's driver.
+qt_add_executable(check_display EXCLUDE_FROM_ALL
+    tests/check_display.cpp
+)
+target_link_libraries(check_display PRIVATE floofy_slave shcore)
 
 # Manual check that draws on the real screen and measures capture, encoding and decoding.
 qt_add_executable(check_video EXCLUDE_FROM_ALL

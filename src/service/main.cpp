@@ -5,7 +5,10 @@
 //                              a settings file it can be tried without installing anything.
 //   --install [settings.ini]   how Floofy turns it on, see Install.h
 //   --uninstall
+//   --install-display          how Floofy turns the virtual display on, see DisplayInstall.h
+//   --uninstall-display
 
+#include "DisplayInstall.h"
 #include "Helper.h"
 #include "Install.h"
 #include "Service.h"
@@ -31,6 +34,10 @@ int main(int argc, char *argv[])
         return Install::install(settingsPath);
     if (mode == "--uninstall")
         return Install::uninstall();
+    if (mode == "--install-display")
+        return DisplayInstall::install();
+    if (mode == "--uninstall-display")
+        return DisplayInstall::uninstall();
     if (mode == "--helper") {
         const std::optional<ServiceConfig> config = settingsPath.isEmpty() ? ServiceConfig::load()
                                                                            : ServiceConfig::fromSettings(settingsPath);

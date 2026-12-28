@@ -33,7 +33,7 @@ constexpr int kArrivalMs = 3000; // until a new display can be used
 constexpr int kGoneMs = 2000;    // until a removed one is really gone
 constexpr int kInPlaceMs = 1000; // until a display must have its new size, else it is replaced
 constexpr int kSettleMs = 5000;  // Windows may still rearrange the displays that long
-constexpr int kAttempts = 5;
+constexpr int kAttempts = 3;     // every one may make the screens flicker
 
 // Two displays, used in turn when a new size needs a new one. Always the same two, as Windows keeps
 // settings for every monitor it has ever seen.
@@ -442,12 +442,14 @@ public:
             return;
         for (const Identity &identity : kIdentities)
             m_driver.remove(identity);
-        if (m_current) {
-            waitUntil(kGoneMs, [this] { return !connectedDisplays(*m_current).own; });
-            if (connectedDisplays(*m_current).others)
+        if (m_touched) {
+            const auto isGone = [](const Identity &identity) { return !connectedDisplays(identity).own; };
+            waitUntil(kGoneMs, [&] { return std::all_of(std::begin(kIdentities), std::end(kIdentities), isGone); });
+            if (connectedDisplays(kIdentities[0]).others)
                 restoreArrangement();
         }
         m_current = nullptr;
+        m_touched = false;
         m_driver.close();
     }
 
@@ -485,6 +487,7 @@ private:
         const bool ok = waitUntil(timeoutMs, [&] {
             if (isArranged(display, view))
                 return true;
+            m_touched = true;
             // Exactly like that first. With changes allowed, Windows may take another size.
             result = arrange(display, view, ++attempts % 4 == 0);
             return result == ERROR_SUCCESS && isArranged(display, view);
@@ -522,6 +525,7 @@ private:
     Driver m_driver;
     const Identity *m_current = nullptr;
     ViewRequest m_view; // of the current one
+    bool m_touched = false; // the displays are not arranged as the user has them
     bool m_resizes = true;
     QElapsedTimer m_settled;
 };
