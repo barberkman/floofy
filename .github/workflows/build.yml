@@ -60,7 +60,8 @@ jobs:
           export VCPKG_ROOT="$VCPKG_INSTALLATION_ROOT"
           cmake --preset windows -G "$GENERATOR"
           case ${{ matrix.job }} in
-            deploy) cmake --build --preset deploy -- -m ;;
+            deploy) cmake --build --preset deploy -- -m
+                    ls -l build/deploy/Floofy/display/FloofyDisplay.{inf,cat,cer,dll} ;;
             debug) cmake --build --preset debug -- -m ;;
             display) cmake --build --preset debug --target FloofyService check_display -- -m ;;
           esac
