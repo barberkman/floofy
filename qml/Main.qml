@@ -60,6 +60,14 @@ T.ApplicationWindow {
         function onRemoteDesktopRequested(id: int) {
             window.remoteId = id
         }
+        function onSettingsRequested() {
+            window.remoteId = 0
+            window.currentIndex = 0
+        }
+        // Stays until it is closed: the window may be in the tray now.
+        function onUpdateAnnounced(text: string) {
+            toasts.show({ text: text, tone: "accent", timeout: 0 })
+        }
         function onNotify(text: string, tone: string) {
             window.showToast(text, tone)
         }

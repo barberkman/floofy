@@ -5,6 +5,10 @@ project(Floofy VERSION 0.1.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# The version of a release, "0.1.9". The release workflow gives it; the one above is only where its
+# count started. Empty: a development build, which does not look for updates.
+set(FLOOFY_VERSION "" CACHE STRING "Version of the release being built")
+
 include(cmake/SkipBrokenQtPlugins.cmake)
 
 # Widgets: QSystemTrayIcon and the native file picker.
@@ -23,6 +27,21 @@ add_subdirectory("${QMLDESIGNSYSTEM_DIR}" "${CMAKE_BINARY_DIR}/qmldesignsystem")
 if(MSVC)
     add_compile_options(/utf-8 /permissive- /W3)
 endif()
+
+# Gives a program its icon and version for Windows. description: its name in Task Manager.
+function(floofy_describe target description)
+    set(RC_DESCRIPTION "${description}")
+    set(RC_FILE "${target}.exe")
+    if(FLOOFY_VERSION)
+        set(RC_VERSION "${FLOOFY_VERSION}")
+        string(REPLACE "." "," RC_NUMBERS "${FLOOFY_VERSION}.0")
+    else()
+        set(RC_VERSION "development")
+        set(RC_NUMBERS "0,0,0,0")
+    endif()
+    configure_file(src/app/floofy.rc.in "${CMAKE_CURRENT_BINARY_DIR}/${target}.rc" @ONLY)
+    target_sources(${target} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/${target}.rc")
+endfunction()
 
 # ---------------------------------------------------------------------------
 # Core: protocol, encryption, switching logic, networking, transfers.
@@ -91,6 +110,7 @@ qt_add_executable(FloofyService WIN32
     src/platform/win/ServiceNames.h
 )
 target_link_libraries(FloofyService PRIVATE floofy_slave advapi32 cfgmgr32 crypt32 newdev setupapi shell32 ole32 wtsapi32)
+floofy_describe(FloofyService "Floofy service")
 
 # The virtual display's driver, signed, where --install-display looks for it. See driver/README.md.
 set(FLOOFY_DISPLAY_DRIVER "${CMAKE_SOURCE_DIR}/third_party/floofydisplay")
@@ -104,6 +124,8 @@ add_custom_command(TARGET FloofyService POST_BUILD
 qt_add_executable(Floofy WIN32
     src/main.cpp
 )
+floofy_describe(Floofy "Floofy")
+set_property(SOURCE src/main.cpp APPEND PROPERTY COMPILE_DEFINITIONS "FLOOFY_VERSION=\"${FLOOFY_VERSION}\"")
 
 set(app_qml_files
     qml/Main.qml
@@ -140,8 +162,10 @@ qt_add_qml_module(Floofy
 # Windows-specific code only the application uses; what a slave needs is in floofy_slave.
 target_sources(Floofy PRIVATE
     src/platform/win/Activation.h src/platform/win/Activation.cpp
+    src/platform/win/Autostart.h src/platform/win/Autostart.cpp
     src/platform/win/FolderWatcher.h src/platform/win/FolderWatcher.cpp
     src/platform/win/InputCapture.h src/platform/win/InputCapture.cpp
+    src/platform/win/InstallerRun.h src/platform/win/InstallerRun.cpp
     src/platform/win/MonitorInput.h src/platform/win/MonitorInput.cpp
     src/platform/win/ServiceControl.h src/platform/win/ServiceControl.cpp
     src/platform/win/ServiceNames.h

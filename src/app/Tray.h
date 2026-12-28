@@ -22,6 +22,7 @@ public:
     void setState(State state, const QString &detail = QString());
     void showWindow();
     void showWarning(const QString &text); // as a Windows notification
+    void showUpdate(const QString &text);  // the same; a click on it leads to the settings
     // The menu gets an entry for each of these slaves (id and name) to open its screen.
     void setRemoteDesktops(const QList<QPair<int, QString>> &slaves);
 
@@ -29,6 +30,7 @@ public:
 
 signals:
     void remoteDesktopRequested(int slaveId);
+    void updateClicked(); // the window is shown already
 
 private:
     QPointer<QWindow> m_window;
@@ -36,4 +38,5 @@ private:
     QMenu m_menu;
     QAction *m_separator; // the remote desktops go above it
     QList<QAction *> m_remoteDesktops;
+    bool m_updateShown = false; // the last notification was about an update
 };

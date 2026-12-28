@@ -65,6 +65,16 @@ DsPage {
             }
         }
         DsListItem {
+            text: qsTr("Start with Windows")
+            subtitle: qsTr("Floofy then waits in the tray.")
+            separator: true
+
+            DsSwitch {
+                checked: App.startsWithWindows
+                onToggled: App.startsWithWindows = checked
+            }
+        }
+        DsListItem {
             text: qsTr("Received files")
             subtitle: App.receiveFolder
 
@@ -306,6 +316,41 @@ DsPage {
                 text: App.displayInstalled ? qsTr("Turn off") : qsTr("Turn on")
                 enabled: !App.serviceBusy
                 onClicked: App.displayInstalled ? App.turnOffDisplay() : App.turnOnDisplay()
+            }
+        }
+    }
+
+    DsSection {
+        title: qsTr("Updates")
+
+        DsListItem {
+            text: qsTr("Check for updates automatically")
+            subtitle: qsTr("Once a day, Floofy asks GitHub for a new version and tells you. While this is off, it only asks when you click.")
+            separator: true
+
+            DsSwitch {
+                checked: App.automaticUpdateChecks
+                enabled: App.version.length > 0
+                onToggled: App.automaticUpdateChecks = checked
+            }
+        }
+        DsListItem {
+            text: App.version.length > 0 ? qsTr("Version %1").arg(App.version) : qsTr("Development build")
+            subtitle: App.updateStatus
+
+            DsButton {
+                size: "sm"
+                variant: "neutral"
+                visible: !App.updateAvailable
+                text: qsTr("Check for updates")
+                enabled: !App.updateBusy && App.version.length > 0
+                onClicked: App.checkForUpdates()
+            }
+            DsButton {
+                size: "sm"
+                visible: App.updateAvailable
+                text: App.updateByHand ? qsTr("Open download page") : qsTr("Download and install")
+                onClicked: App.installUpdate()
             }
         }
     }

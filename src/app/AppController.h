@@ -6,6 +6,8 @@
 #include "TransferModel.h"
 #include "core/OutQueue.h"
 #include "core/SecureChannel.h"
+#include "net/Updater.h"
+#include "platform/win/InstallerRun.h"
 #include "platform/win/ServiceControl.h"
 
 #include <QHash>
@@ -60,6 +62,17 @@ class AppController : public QObject
     // ones the connected master defined for it and adds its own folder to each.
     Q_PROPERTY(SyncListModel *syncPairs READ syncPairs CONSTANT)
 
+    // This Floofy and newer ones. GitHub is only asked by checkForUpdates() and, while
+    // automaticUpdateChecks is on, once a day.
+    Q_PROPERTY(QString version READ version CONSTANT) // empty: a development build
+    Q_PROPERTY(bool automaticUpdateChecks READ automaticUpdateChecks WRITE setAutomaticUpdateChecks NOTIFY updatesChanged)
+    Q_PROPERTY(QString updateStatus READ updateStatus NOTIFY updatesChanged)
+    Q_PROPERTY(bool updateAvailable READ updateAvailable NOTIFY updatesChanged)
+    Q_PROPERTY(bool updateBusy READ updateBusy NOTIFY updatesChanged) // checking, downloading or installing
+    // It cannot be installed from here, only downloaded in a browser: this Floofy was not installed.
+    Q_PROPERTY(bool updateByHand READ updateByHand NOTIFY updatesChanged)
+    Q_PROPERTY(bool startsWithWindows READ startsWithWindows WRITE setStartsWithWindows NOTIFY startsWithWindowsChanged)
+
     // Master
     Q_PROPERTY(SlaveListModel *slaves READ slaves CONSTANT)
     Q_PROPERTY(bool sharing READ sharing WRITE setSharing NOTIFY sharingChanged)
@@ -110,6 +123,18 @@ public:
     void setSidebarCollapsed(bool collapsed);
     // Unlike showMinimized(), a window that fills the display does so again afterwards.
     Q_INVOKABLE void minimize(QWindow *window);
+
+    QString version() const;
+    bool automaticUpdateChecks() const { return m_updater->automatic(); }
+    void setAutomaticUpdateChecks(bool automatic);
+    QString updateStatus() const;
+    bool updateAvailable() const { return m_updater->state() == floofy::Updater::Available; }
+    bool updateBusy() const;
+    bool updateByHand() const;
+    Q_INVOKABLE void checkForUpdates();
+    Q_INVOKABLE void installUpdate(); // or opens its page, see updateByHand
+    bool startsWithWindows() const;
+    void setStartsWithWindows(bool on);
 
     TransferModel *transfers() { return &m_transfers; }
     QVariantList fileTargets() const;
@@ -224,6 +249,10 @@ signals:
     void summaryChanged(int state, const QString &detail);
     void slaveConnectedChanged(int id, bool connected);
     void remoteDesktopRequested(int id); // show its screen
+    void settingsRequested();            // show the settings
+    void updatesChanged();
+    void updateAnnounced(const QString &text); // found without a click
+    void startsWithWindowsChanged();
     void remoteDesktopsChanged(const QList<QPair<int, QString>> &slaves); // id and name
 
 private:
@@ -250,7 +279,10 @@ private:
     floofy::SecretKey keyFor(const QString &passphrase);
     void setViewed(bool viewed);
 
+    const QString m_profile;
     QSettings m_settings;
+    floofy::Updater *m_updater;
+    InstallerRun m_installer;
     Role m_role = Unset;
     QString m_receiveFolder;
     bool m_sidebarCollapsed = false;

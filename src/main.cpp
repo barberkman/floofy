@@ -12,12 +12,18 @@
 #include "app/AppController.h"
 #include "app/Tray.h"
 #include "platform/win/Activation.h"
+#include "platform/win/Autostart.h"
 
 #ifdef FLOOFY_HAS_TEST_AGENT
 #include "QmlTestAgent.h"
 #endif
 
 Q_IMPORT_QML_PLUGIN(QmlDesignSystemPlugin)
+
+namespace {
+constexpr int kQuitMs = 15000; // for --quit: a file that is being written may take a moment
+constexpr char kQuit[] = "quit"; // what it tells the running instance
+}
 
 int main(int argc, char *argv[])
 {
@@ -35,6 +41,13 @@ int main(int argc, char *argv[])
     QCommandLineParser parser;
     const QCommandLineOption profileOption("profile", "Use a separate settings profile.", "name");
     parser.addOption(profileOption);
+    const QCommandLineOption trayOption("tray", "Start without showing the window, for a start with Windows.");
+    parser.addOption(trayOption);
+    // For the installer.
+    const QCommandLineOption quitOption("quit", "End the Floofy that is running, and wait for that.");
+    parser.addOption(quitOption);
+    const QCommandLineOption autostartOption("autostart", "Set whether Floofy starts with Windows.", "on|off");
+    parser.addOption(autostartOption);
     parser.addHelpOption();
     parser.process(app);
     const QString profile = parser.value(profileOption);
@@ -42,6 +55,9 @@ int main(int argc, char *argv[])
     // Data lives in %APPDATA%/floofy[-profile] (QStandardPaths::AppDataLocation).
     QApplication::setApplicationName(profile.isEmpty() ? "floofy" : "floofy-" + profile);
     QApplication::setOrganizationName("");
+    QApplication::setApplicationVersion(FLOOFY_VERSION);
+    if (parser.isSet(autostartOption))
+        return Autostart::set(profile, parser.value(autostartOption) == "on") ? 0 : 1;
     const QString dataDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
     QDir().mkpath(dataDir);
 
@@ -50,6 +66,18 @@ int main(int argc, char *argv[])
     // which may be sitting in the tray.
     const QString instanceName = QApplication::applicationName() + "-instance";
     QLockFile lock(dataDir + "/instance.lock");
+    if (parser.isSet(quitOption)) {
+        if (lock.tryLock())
+            return 0; // none is running
+        QLocalSocket knock;
+        knock.connectToServer(instanceName);
+        if (knock.waitForConnected(1000)) {
+            knock.write(kQuit);
+            knock.write("\n");
+            knock.waitForBytesWritten(1000);
+        }
+        return lock.tryLock(kQuitMs) ? 0 : 1;
+    }
     if (!lock.tryLock()) {
         Activation::allowOtherProcessToFront();
         QLocalSocket knock;
@@ -65,6 +93,9 @@ int main(int argc, char *argv[])
     QQmlApplicationEngine engine;
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app,
                      [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
+    // Without a role there is a question to answer first.
+    if (parser.isSet(trayOption) && controller.role() != AppController::Unset)
+        engine.setInitialProperties({ { "visible", false } });
     engine.loadFromModule("Floofy", "Main");
 
     Tray tray(qobject_cast<QWindow *>(engine.rootObjects().value(0)));
@@ -73,6 +104,8 @@ int main(int argc, char *argv[])
     });
     QObject::connect(&controller, &AppController::monitorSwitchFailed, &tray, &Tray::showWarning);
     QObject::connect(&controller, &AppController::remoteDesktopsChanged, &tray, &Tray::setRemoteDesktops);
+    QObject::connect(&controller, &AppController::updateAnnounced, &tray, &Tray::showUpdate);
+    QObject::connect(&tray, &Tray::updateClicked, &controller, &AppController::settingsRequested);
     QObject::connect(&tray, &Tray::remoteDesktopRequested, &controller, [&controller, &tray](int slaveId) {
         tray.showWindow();
         controller.openRemoteDesktop(slaveId);
@@ -80,9 +113,27 @@ int main(int argc, char *argv[])
     controller.updateSummary();
     controller.updateRemoteDesktops();
     QObject::connect(&instanceServer, &QLocalServer::newConnection, &tray, [&instanceServer, &tray] {
-        while (QLocalSocket *knock = instanceServer.nextPendingConnection())
-            knock->deleteLater();
-        tray.showWindow();
+        // Either it says that Floofy should end, or it leaves without a word and wants the window.
+        while (QLocalSocket *knock = instanceServer.nextPendingConnection()) {
+            const auto listen = [knock] {
+                if (!knock->canReadLine() || knock->readLine().trimmed() != kQuit)
+                    return;
+                knock->disconnect(); // no window any more
+                knock->deleteLater();
+                QCoreApplication::quit();
+            };
+            const auto leave = [knock, listen, &tray] {
+                if (knock->canReadLine())
+                    return listen();
+                knock->deleteLater();
+                tray.showWindow();
+            };
+            QObject::connect(knock, &QLocalSocket::readyRead, &tray, listen);
+            if (knock->state() == QLocalSocket::UnconnectedState)
+                leave();
+            else
+                QObject::connect(knock, &QLocalSocket::disconnected, &tray, leave);
+        }
     });
     return app.exec();
 }

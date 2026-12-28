@@ -19,6 +19,11 @@ Tray::Tray(QWindow *window, QObject *parent)
         if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick)
             showWindow();
     });
+    connect(&m_tray, &QSystemTrayIcon::messageClicked, this, [this] {
+        showWindow();
+        if (m_updateShown)
+            emit updateClicked();
+    });
 
     if (m_window)
         m_window->setIcon(icon(Connected));
@@ -49,7 +54,14 @@ void Tray::setRemoteDesktops(const QList<QPair<int, QString>> &slaves)
 
 void Tray::showWarning(const QString &text)
 {
+    m_updateShown = false;
     m_tray.showMessage("Floofy", text, QSystemTrayIcon::Warning);
+}
+
+void Tray::showUpdate(const QString &text)
+{
+    m_updateShown = true;
+    m_tray.showMessage("Floofy", text, QSystemTrayIcon::Information);
 }
 
 // Drawn at runtime, so the app ships no image files: a rounded square with an "F",

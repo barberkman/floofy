@@ -3,6 +3,7 @@
 #include "net/BulkListener.h"
 #include "net/MasterHub.h"
 #include "net/SlaveSession.h"
+#include "platform/win/Autostart.h"
 #include "platform/win/FolderWatcher.h"
 #include "platform/win/InputCapture.h"
 #include "platform/win/InputInjector.h"
@@ -59,9 +60,28 @@ QString testMessage(const TestResult &result, const QString &address, int port)
 
 AppController::AppController(const QString &dataDir, const QString &profile, QObject *parent)
     : QObject(parent)
+    , m_profile(profile)
     , m_settings(dataDir + "/settings.ini", QSettings::IniFormat)
+    , m_updater(new Updater(QCoreApplication::applicationVersion(),
+                            QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + "/updates", this))
 {
     s_instance = this;
+
+    connect(m_updater, &Updater::changed, this, &AppController::updatesChanged);
+    connect(m_updater, &Updater::checked, this, [this](const QDateTime &when) { m_settings.setValue("lastUpdateCheck", when); });
+    connect(m_updater, &Updater::announce, this, [this](const QString &version) {
+        m_settings.setValue("announcedVersion", version);
+        emit updateAnnounced(tr("Floofy %1 is available. You can install it from the settings.").arg(version));
+    });
+    connect(m_updater, &Updater::downloaded, this, [this](const QString &path) {
+        if (!m_installer.start(m_updater->release(), path)) {
+            m_updater->giveBack();
+            emit notify(tr("The installer could not be started."), "danger");
+        }
+    });
+    connect(&m_installer, &InstallerRun::ended, m_updater, &Updater::giveBack);
+    m_updater->start(m_settings.value("automaticUpdateChecks", false).toBool(), m_settings.value("lastUpdateCheck").toDateTime(),
+                     m_settings.value("announcedVersion").toString());
 
     m_role = Role(m_settings.value("role", Unset).toInt());
     const QString downloads = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
@@ -529,6 +549,87 @@ void AppController::setSidebarCollapsed(bool collapsed)
 void AppController::minimize(QWindow *window)
 {
     window->setWindowStates(window->windowStates() | Qt::WindowMinimized);
+}
+
+QString AppController::version() const
+{
+    return QCoreApplication::applicationVersion();
+}
+
+void AppController::setAutomaticUpdateChecks(bool automatic)
+{
+    if (automatic == m_updater->automatic())
+        return;
+    m_settings.setValue("automaticUpdateChecks", automatic);
+    m_updater->setAutomatic(automatic);
+    emit updatesChanged();
+}
+
+bool AppController::updateBusy() const
+{
+    const Updater::State state = m_updater->state();
+    return state == Updater::Checking || state == Updater::Downloading || state == Updater::Downloaded;
+}
+
+// The installer's own files are there only when it has put Floofy here.
+bool AppController::updateByHand() const
+{
+    static const bool installed = QFile::exists(QCoreApplication::applicationDirPath() + "/unins000.exe");
+    return !installed || m_updater->release().installer.isEmpty();
+}
+
+QString AppController::updateStatus() const
+{
+    if (version().isEmpty())
+        return tr("This is a development build, which has no updates.");
+    switch (m_updater->problem()) {
+    case Updater::None: break;
+    case Updater::Unreachable: return tr("GitHub could not be reached. Is this PC connected to the internet?");
+    case Updater::BadAnswer: return tr("GitHub gave an unexpected answer. Try again later.");
+    case Updater::BadDownload: return tr("What was downloaded is not the installer of this release, so it was deleted. Try again later.");
+    case Updater::NotWritten: return tr("The installer could not be saved. Is the disk full?");
+    }
+    switch (m_updater->state()) {
+    case Updater::Idle: return QString();
+    case Updater::Checking: return tr("Checking\u2026");
+    case Updater::UpToDate: return tr("This is the latest version.");
+    case Updater::Available: {
+        const QString text = tr("Version %1 is available.").arg(m_updater->release().version);
+        // The other way round this PC might not reach them until someone has updated them there.
+        return m_role == Master && m_slaves.count() > 0
+            ? text + " " + tr("Update your slaves first: with different versions they may not connect.") : text;
+    }
+    case Updater::Downloading: return tr("Downloading version %1: %2 %").arg(m_updater->release().version).arg(m_updater->percent());
+    case Updater::Downloaded: return tr("Installing. Floofy closes and opens again.");
+    }
+    return QString();
+}
+
+void AppController::checkForUpdates()
+{
+    m_updater->check();
+}
+
+void AppController::installUpdate()
+{
+    if (!updateAvailable())
+        return;
+    if (updateByHand())
+        QDesktopServices::openUrl(m_updater->release().page);
+    else
+        m_updater->download();
+}
+
+bool AppController::startsWithWindows() const
+{
+    return Autostart::isOn(m_profile);
+}
+
+void AppController::setStartsWithWindows(bool on)
+{
+    if (!Autostart::set(m_profile, on))
+        emit notify(tr("Windows did not take the change."), "danger");
+    emit startsWithWindowsChanged();
 }
 
 void AppController::setSharing(bool sharing)
