@@ -67,6 +67,21 @@ DWORD trust(const QByteArray &certificate)
     return ERROR_SUCCESS;
 }
 
+// Every build of the driver has a certificate of its own, so this tells whether it is that one.
+bool isTrusted(const QByteArray &certificate)
+{
+    const Store store(kStores[1]);
+    const PCCERT_CONTEXT wanted = CertCreateCertificateContext(X509_ASN_ENCODING, reinterpret_cast<const BYTE *>(certificate.constData()),
+                                                               DWORD(certificate.size()));
+    const PCCERT_CONTEXT found = store.handle && wanted
+        ? CertFindCertificateInStore(store.handle, X509_ASN_ENCODING, 0, CERT_FIND_EXISTING, wanted, nullptr) : nullptr;
+    if (wanted)
+        CertFreeCertificateContext(wanted);
+    if (found)
+        CertFreeCertificateContext(found);
+    return found != nullptr;
+}
+
 // Every one of them: an older Floofy's driver had another certificate.
 DWORD distrust()
 {
@@ -213,6 +228,19 @@ int DisplayInstall::install()
         distrust();
     }
     return int(error);
+}
+
+int DisplayInstall::update()
+{
+    bool there = false;
+    if (const DWORD error = Devices().forEach([&there](HDEVINFO, SP_DEVINFO_DATA &) { there = true; return DWORD(ERROR_SUCCESS); }))
+        return int(error);
+    if (!there)
+        return 0;
+    QFile certificate(file("FloofyDisplay.cer"));
+    if (!certificate.open(QIODevice::ReadOnly))
+        return ERROR_FILE_NOT_FOUND;
+    return isTrusted(certificate.readAll()) ? 0 : install();
 }
 
 int DisplayInstall::uninstall()

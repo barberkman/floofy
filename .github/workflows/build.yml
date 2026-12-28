@@ -1,5 +1,6 @@
 # Builds Floofy and runs its tests for every push to a branch that is not main; main has the
-# release workflow. The built folder is kept for a week as the artifact "Floofy", to try it.
+# release workflow. The built folder and an installer are kept for a week as the artifact "Floofy", to
+# try them. They have the version that the next release would get.
 name: Build
 
 on:
@@ -15,13 +16,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Three jobs, so that none waits for another: "deploy" makes the version to try, "debug" runs the
-  # tests, and "display" tries the virtual display's driver.
+  # Jobs, so that none waits for another: "deploy" makes the version to try, "debug" runs the tests,
+  # "display" tries the virtual display's driver, and "installer" the installer.
   build:
     strategy:
       fail-fast: false
       matrix:
-        job: [deploy, debug, display]
+        job: [deploy, debug, display, installer]
         os: [windows-2022]
         include:
           - { job: display, os: windows-2025 } # the generation of Windows 11 24H2
@@ -63,9 +64,22 @@ jobs:
           key: ${{ steps.vcpkg.outputs.key }}-${{ hashFiles('floofy/vcpkg.json') }}
           restore-keys: vcpkg-${{ matrix.os }}-
 
+      # One more than the last release, and one more again for an update of that.
+      - name: Work out the versions
+        id: version
+        run: |
+          set -euo pipefail
+          last=$(git ls-remote --tags origin 'v[0-9]*' | sed -nE 's#.*refs/tags/v([0-9]+\.[0-9]+\.[0-9]+)$#\1#p' | sort -V | tail -n 1)
+          IFS=. read -r major minor patch <<< "$last"
+          echo "last=$last" >> "$GITHUB_OUTPUT"
+          echo "next=$major.$minor.$((patch + 1))" >> "$GITHUB_OUTPUT"
+          echo "after=$major.$minor.$((patch + 2))" >> "$GITHUB_OUTPUT"
+
       # The preset asks for Visual Studio 2019, which the runners do not have.
       - name: Build
         env:
+          VERSION: ${{ steps.version.outputs.next }}
+          AFTER: ${{ steps.version.outputs.after }}
           GENERATOR: ${{ matrix.os == 'windows-2025' && 'Visual Studio 18 2026' || 'Visual Studio 17 2022' }}
         run: |
           set -euo pipefail
@@ -73,14 +87,22 @@ jobs:
           export VCPKG_ROOT="$VCPKG_INSTALLATION_ROOT"
           # Again when a download fails: GitHub itself is not always there.
           for wait in 20 60 0; do
-            cmake --preset windows -G "$GENERATOR" && break
+            cmake --preset windows -G "$GENERATOR" -DFLOOFY_VERSION="$VERSION" && break
             if [ $wait = 0 ]; then exit 1; fi
             echo "::warning::The build could not be set up; trying again in $wait seconds."
             sleep $wait
           done
+          # Inno Setup comes with the runner. The dash keeps bash from making a path of the option.
+          pack() { "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" -Qp "-DAppVersion=$1" installer/Floofy.iss; }
           case ${{ matrix.job }} in
             deploy) cmake --build --preset deploy -- -m
-                    ls -l build/deploy/Floofy/display/FloofyDisplay.{inf,cat,cer,dll} ;;
+                    ls -l build/deploy/Floofy/display/FloofyDisplay.{inf,cat,cer,dll}
+                    pack "$VERSION" ;;
+            installer) cmake --build --preset deploy -- -m
+                       pack "$VERSION"
+                       cmake build -DFLOOFY_VERSION="$AFTER" > /dev/null
+                       cmake --build --preset deploy -- -m
+                       pack "$AFTER" ;;
             debug) cmake --build --preset debug -- -m ;;
             display) cmake --build --preset debug --target FloofyService check_display -- -m ;;
           esac
@@ -125,6 +147,24 @@ jobs:
             @(pnputil /enum-drivers | Select-String 'floofydisplay.inf')
           if ($left) { $left; throw 'Something is left behind' }
           if ($check -or $uninstall.ExitCode) { throw "The check ended with $check" }
+
+      # Over the last release, as it was published.
+      - name: Check the installer
+        if: matrix.job == 'installer'
+        timeout-minutes: 10
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LAST: ${{ steps.version.outputs.last }}
+          VERSION: ${{ steps.version.outputs.next }}
+          AFTER: ${{ steps.version.outputs.after }}
+        run: |
+          gh release download "v$env:LAST" --repo $env:GITHUB_REPOSITORY --pattern '*.zip' --dir $env:TEMP\old
+          Expand-Archive "$env:TEMP\old\*.zip" "$env:TEMP\old\v$env:LAST"
+          $deploy = Resolve-Path build\deploy
+          # Not through the short name of the folder, which a process does not report.
+          $old = (Get-Item "$env:TEMP\old\v$env:LAST\Floofy").FullName
+          installer\check.ps1 -First "$deploy\Floofy-Setup-v$env:VERSION.exe" -Second "$deploy\Floofy-Setup-v$env:AFTER.exe" -Old $old
 
       - name: Lint the QML
         if: matrix.job == 'debug'

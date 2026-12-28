@@ -1,6 +1,6 @@
 # Builds Floofy for Windows and publishes it as a GitHub release, tagged vX.Y.Z, for every push
-# to main. The release has a zip with Floofy.exe and all it needs; when it does not build or start
-# there is no release.
+# to main. The release has an installer, and a zip with Floofy.exe and all it needs; when it does not
+# build or start there is no release.
 #
 # Floofy is built with the QML design system, a public repository of its own.
 #
@@ -117,18 +117,22 @@ jobs:
       # The preset asks for Visual Studio 2019, which the runner does not have.
       - name: Build
         if: steps.version.outputs.skip == 'false'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
           export QTDIR="$QT_ROOT_DIR"
           export VCPKG_ROOT="$VCPKG_INSTALLATION_ROOT"
           # Again when a download fails: GitHub itself is not always there.
           for wait in 20 60 0; do
-            cmake --preset windows -G "Visual Studio 17 2022" && break
+            cmake --preset windows -G "Visual Studio 17 2022" -DFLOOFY_VERSION="$VERSION" && break
             if [ $wait = 0 ]; then exit 1; fi
             echo "::warning::The build could not be set up; trying again in $wait seconds."
             sleep $wait
           done
           cmake --build --preset deploy
+          # Inno Setup comes with the runner. The dash keeps bash from making a path of the option.
+          "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" -Qp "-DAppVersion=$VERSION" installer/Floofy.iss
 
       # Without Qt on the PATH, as on a PC where it is not installed.
       - name: Check that it starts
@@ -157,9 +161,16 @@ jobs:
             fi
           done
 
+          # The name is how a running Floofy finds it, see Release.h.
+          setup="Floofy-Setup-v$VERSION.exe"
+          if [ ! -f "build/deploy/$setup" ]; then
+            echo "::error::There is no $setup."
+            exit 1
+          fi
+
           zip="Floofy-v$VERSION-windows-x64.zip"
           (cd build/deploy && 7z a -bso0 -bsp0 "$zip" Floofy)
-          gh release create "v$VERSION" "build/deploy/$zip" \
+          gh release create "v$VERSION" "build/deploy/$setup" "build/deploy/$zip" \
             --target "$GITHUB_SHA" \
             --title "Floofy v$VERSION" \
             --generate-notes

@@ -6,6 +6,7 @@
 //   --install [settings.ini]   how Floofy turns it on, see Install.h
 //   --uninstall
 //   --install-display          how Floofy turns the virtual display on, see DisplayInstall.h
+//   --update-display
 //   --uninstall-display
 
 #include "DisplayInstall.h"
@@ -36,6 +37,8 @@ int main(int argc, char *argv[])
         return Install::uninstall();
     if (mode == "--install-display")
         return DisplayInstall::install();
+    if (mode == "--update-display")
+        return DisplayInstall::update();
     if (mode == "--uninstall-display")
         return DisplayInstall::uninstall();
     if (mode == "--helper") {
