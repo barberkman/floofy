@@ -83,8 +83,9 @@ template <class A> void io(A &a, SyncEnd &m) { a & m.id; }
 template <class A> void io(A &a, SyncDone &m) { a & m.id & m.copied & m.deleted & m.failed & m.error; }
 template <class A> void io(A &a, FrameRequest &m) { a & m.keyFrame; }
 template <class A> void io(A &a, VideoFrame &m) { a & m.keyFrame & m.ageUs & m.data; }
-template <class A> void io(A &a, ScreenState &m) { a & m.status & m.x & m.y & m.width & m.height; }
+template <class A> void io(A &a, ScreenState &m) { a & m.status & m.x & m.y & m.width & m.height & m.display; }
 template <class A> void io(A &a, CursorShape &m) { a & m.visible & m.hotX & m.hotY & m.png; }
+template <class A> void io(A &a, ViewRequest &m) { a & m.mode & m.width & m.height & m.scale & m.refresh; }
 
 void setUp(QDataStream &s)
 {

@@ -1,0 +1,651 @@
+#include "VirtualDisplay.h"
+
+#include "InputDesktop.h"
+
+#include <QDebug>
+#include <QElapsedTimer>
+#include <QSize>
+
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <cfgmgr32.h>
+#include <dxgi.h>
+#include <wrl/client.h>
+
+#include "../../../driver/FloofyDisplay.h"
+
+#include <algorithm>
+#include <iterator>
+#include <string>
+#include <vector>
+
+using floofy::ViewRequest;
+using Microsoft::WRL::ComPtr;
+namespace ViewMode = floofy::ViewMode;
+namespace DisplayStatus = floofy::DisplayStatus;
+
+namespace {
+
+constexpr int kPingMs = 1000;    // well within FloofyDisplay::kWatchdogSeconds
+constexpr int kPollMs = 50;      // while waiting for Windows
+constexpr int kArrivalMs = 3000; // until a new display can be used
+constexpr int kGoneMs = 2000;    // until a removed one is really gone
+constexpr int kInPlaceMs = 1000; // until a display must have its new size, else it is replaced
+constexpr int kSettleMs = 5000;  // Windows may still rearrange the displays that long
+constexpr int kAttempts = 5;
+
+// Two displays, used in turn when a new size needs a new one. Always the same two, as Windows keeps
+// settings for every monitor it has ever seen.
+struct Identity
+{
+    GUID guid;
+    const wchar_t *name; // as Windows shows it, and how it is found again; 13 characters at most
+    const char *driverName;
+    const char *serial;
+};
+constexpr Identity kIdentities[] = {
+    { { 0x6a1d2f10, 0x3b52, 0x4c0e, { 0x8f, 0x5a, 0x21, 0x7c, 0x9e, 0x04, 0xb3, 0x01 } }, L"Floofy 1", "Floofy 1", "FLOOFY1" },
+    { { 0x6a1d2f11, 0x3b52, 0x4c0e, { 0x8f, 0x5a, 0x21, 0x7c, 0x9e, 0x04, 0xb3, 0x02 } }, L"Floofy 2", "Floofy 2", "FLOOFY2" },
+};
+
+std::wstring devicePath()
+{
+    GUID guid = FloofyDisplay::kInterface;
+    ULONG length = 0;
+    if (CM_Get_Device_Interface_List_SizeW(&length, &guid, nullptr, CM_GET_DEVICE_INTERFACE_LIST_PRESENT) != CR_SUCCESS || length < 2)
+        return {};
+    std::vector<wchar_t> list(length);
+    if (CM_Get_Device_Interface_ListW(&guid, nullptr, list.data(), length, CM_GET_DEVICE_INTERFACE_LIST_PRESENT) != CR_SUCCESS)
+        return {};
+    return list.data(); // the first; there is one device
+}
+
+// The driver, while it is open.
+class Driver
+{
+public:
+    Driver() = default;
+    ~Driver() { close(); }
+    Driver(const Driver &) = delete;
+    Driver &operator=(const Driver &) = delete;
+
+    bool isOpen() const { return m_device != INVALID_HANDLE_VALUE; }
+    bool open()
+    {
+        const std::wstring path = devicePath();
+        if (path.empty())
+            return false;
+        m_device = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                               OPEN_EXISTING, 0, nullptr);
+        if (!isOpen()) {
+            qWarning() << "The virtual display driver cannot be opened:" << GetLastError();
+            return false;
+        }
+        DWORD version = 0;
+        if (!request(FloofyDisplay::kGetVersion, nullptr, 0, &version, sizeof(version)) || version != FloofyDisplay::kVersion) {
+            qWarning() << "The virtual display driver has version" << version << "and not" << FloofyDisplay::kVersion;
+            close();
+            return false;
+        }
+        return true;
+    }
+    void close()
+    {
+        if (isOpen())
+            CloseHandle(m_device);
+        m_device = INVALID_HANDLE_VALUE;
+    }
+
+    bool ping() { return request(FloofyDisplay::kPing); }
+    bool setRenderAdapter(const LUID &adapter)
+    {
+        FloofyDisplay::SetRenderAdapter in = { adapter };
+        return request(FloofyDisplay::kSetRenderAdapter, &in, sizeof(in));
+    }
+    bool add(const Identity &identity, const ViewRequest &view)
+    {
+        FloofyDisplay::Add in = {};
+        in.width = UINT(view.width);
+        in.height = UINT(view.height);
+        in.refreshRate = view.refresh;
+        in.monitor = identity.guid;
+        qstrncpy(in.name, identity.driverName, sizeof(in.name));
+        qstrncpy(in.serial, identity.serial, sizeof(in.serial));
+        FloofyDisplay::Added out = {};
+        return request(FloofyDisplay::kAdd, &in, sizeof(in), &out, sizeof(out));
+    }
+    bool resize(const Identity &identity, const ViewRequest &view)
+    {
+        FloofyDisplay::Resize in = { identity.guid, UINT(view.width), UINT(view.height), view.refresh };
+        return request(FloofyDisplay::kResize, &in, sizeof(in));
+    }
+    bool remove(const Identity &identity)
+    {
+        FloofyDisplay::Remove in = { identity.guid };
+        return request(FloofyDisplay::kRemove, &in, sizeof(in));
+    }
+
+private:
+    bool request(DWORD code, void *in = nullptr, DWORD inSize = 0, void *out = nullptr, DWORD outSize = 0)
+    {
+        DWORD returned = 0;
+        return isOpen() && DeviceIoControl(m_device, code, in, inSize, out, outSize, &returned, nullptr) && returned == outSize;
+    }
+
+    HANDLE m_device = INVALID_HANDLE_VALUE;
+};
+
+// Windows' displays: which are connected, and how they are arranged ------------
+
+struct Layout
+{
+    std::vector<DISPLAYCONFIG_PATH_INFO> paths; // a display on an output of a graphics card
+    std::vector<DISPLAYCONFIG_MODE_INFO> modes; // what the paths' indexes mean
+};
+
+bool query(UINT32 which, Layout &layout)
+{
+    const UINT32 flags = which | QDC_VIRTUAL_MODE_AWARE;
+    LONG result = ERROR_INSUFFICIENT_BUFFER;
+    while (result == ERROR_INSUFFICIENT_BUFFER) { // they have changed in between
+        UINT32 paths = 0, modes = 0;
+        if (GetDisplayConfigBufferSizes(flags, &paths, &modes) != ERROR_SUCCESS)
+            return false;
+        layout.paths.resize(paths);
+        layout.modes.resize(modes);
+        result = QueryDisplayConfig(flags, &paths, layout.paths.data(), &modes, layout.modes.data(), nullptr);
+        layout.paths.resize(paths);
+        layout.modes.resize(modes);
+    }
+    return result == ERROR_SUCCESS;
+}
+
+std::wstring nameOf(const DISPLAYCONFIG_PATH_INFO &path)
+{
+    DISPLAYCONFIG_TARGET_DEVICE_NAME name = {};
+    name.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME;
+    name.header.size = sizeof(name);
+    name.header.adapterId = path.targetInfo.adapterId;
+    name.header.id = path.targetInfo.id;
+    return DisplayConfigGetDeviceInfo(&name.header) == ERROR_SUCCESS ? name.monitorFriendlyDeviceName : L"";
+}
+
+bool isOurs(const DISPLAYCONFIG_PATH_INFO &path)
+{
+    const std::wstring name = nameOf(path);
+    return std::any_of(std::begin(kIdentities), std::end(kIdentities), [&](const Identity &own) { return name == own.name; });
+}
+
+const DISPLAYCONFIG_MODE_INFO *modeAt(const Layout &layout, UINT32 index)
+{
+    return index < layout.modes.size() ? &layout.modes[index] : nullptr;
+}
+
+// The display's path when it is on.
+std::optional<DISPLAYCONFIG_PATH_INFO> activePath(const Layout &active, const Identity &display)
+{
+    for (const DISPLAYCONFIG_PATH_INFO &path : active.paths) {
+        if (nameOf(path) == display.name)
+            return path;
+    }
+    return std::nullopt;
+}
+
+struct Connected
+{
+    std::optional<DISPLAYCONFIG_PATH_INFO> own; // a way to turn the display on, if Windows knows it
+    bool others = false;                        // there are real displays, on or off
+};
+
+Connected connectedDisplays(const Identity &display)
+{
+    Connected result;
+    Layout all;
+    if (!query(QDC_ALL_PATHS, all))
+        return result;
+    for (const DISPLAYCONFIG_PATH_INFO &path : all.paths) {
+        if (!path.targetInfo.targetAvailable)
+            continue;
+        if (nameOf(path) == display.name) {
+            if (!result.own || (path.flags & DISPLAYCONFIG_PATH_ACTIVE))
+                result.own = path;
+        } else if (!result.others) {
+            result.others = !isOurs(path);
+        }
+    }
+    return result;
+}
+
+// Is that display the main one, in that size, and are the others on or off as they should be?
+bool isArranged(const Identity &display, const ViewRequest &view)
+{
+    Layout active;
+    if (!query(QDC_ONLY_ACTIVE_PATHS, active))
+        return false;
+    const std::optional<DISPLAYCONFIG_PATH_INFO> path = activePath(active, display);
+    if (!path || (view.mode == ViewMode::FitAlone && active.paths.size() != 1))
+        return false;
+    const DISPLAYCONFIG_MODE_INFO *source = modeAt(active, path->sourceInfo.sourceModeInfoIdx);
+    const DISPLAYCONFIG_MODE_INFO *target = modeAt(active, path->targetInfo.targetModeInfoIdx);
+    const UINT32 width = UINT32(view.width), height = UINT32(view.height);
+    // Both, or Windows would stretch one to the other.
+    return source && source->sourceMode.width == width && source->sourceMode.height == height
+        && source->sourceMode.position.x == 0 && source->sourceMode.position.y == 0
+        && target && target->targetMode.targetVideoSignalInfo.activeSize.cx == width
+        && target->targetMode.targetVideoSignalInfo.activeSize.cy == height;
+}
+
+// Makes that display the main one, in that size. The others go off, or to its right. Nothing is
+// saved: that way Windows still knows how the displays were, and goes back to it on its own.
+LONG arrange(const Identity &display, const ViewRequest &view, bool allowChanges)
+{
+    Connected connected = connectedDisplays(display);
+    if (!connected.own)
+        return ERROR_NOT_FOUND;
+
+    Layout wanted;
+    if (view.mode == ViewMode::FitBeside && connected.others) {
+        Layout active;
+        const auto queryOthers = [&] {
+            if (!query(QDC_ONLY_ACTIVE_PATHS, active))
+                return false;
+            active.paths.erase(std::remove_if(active.paths.begin(), active.paths.end(), isOurs), active.paths.end());
+            return !active.paths.empty();
+        };
+        if (!queryOthers()) { // they were off
+            const LONG result = SetDisplayConfig(0, nullptr, 0, nullptr, SDC_APPLY | SDC_TOPOLOGY_EXTEND);
+            if (result != ERROR_SUCCESS)
+                return result;
+            connected = connectedDisplays(display);
+            if (!connected.own || !queryOthers())
+                return ERROR_NOT_FOUND;
+        }
+        LONG left = LONG_MAX, top = LONG_MAX;
+        for (const DISPLAYCONFIG_PATH_INFO &path : active.paths) {
+            if (const DISPLAYCONFIG_MODE_INFO *source = modeAt(active, path.sourceInfo.sourceModeInfoIdx)) {
+                left = std::min(left, source->sourceMode.position.x);
+                top = std::min(top, source->sourceMode.position.y);
+            }
+        }
+        std::vector<bool> moved(active.modes.size()); // two displays can show the same picture
+        for (const DISPLAYCONFIG_PATH_INFO &path : active.paths) {
+            const UINT32 index = path.sourceInfo.sourceModeInfoIdx;
+            if (index < active.modes.size() && !moved[index]) {
+                POINTL &position = active.modes[index].sourceMode.position;
+                position.x += view.width - left;
+                position.y -= top;
+                moved[index] = true;
+            }
+        }
+        wanted = active;
+    }
+
+    DISPLAYCONFIG_MODE_INFO mode = {};
+    mode.infoType = DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE;
+    mode.id = connected.own->sourceInfo.id;
+    mode.adapterId = connected.own->sourceInfo.adapterId;
+    mode.sourceMode.width = UINT32(view.width);
+    mode.sourceMode.height = UINT32(view.height);
+    mode.sourceMode.pixelFormat = DISPLAYCONFIG_PIXELFORMAT_32BPP;
+
+    DISPLAYCONFIG_PATH_INFO path = *connected.own;
+    path.flags |= DISPLAYCONFIG_PATH_ACTIVE;
+    path.sourceInfo.cloneGroupId = DISPLAYCONFIG_PATH_CLONE_GROUP_INVALID;
+    path.sourceInfo.sourceModeInfoIdx = UINT32(wanted.modes.size());
+    // Windows finds the signal that goes with the size and the rate.
+    path.targetInfo.desktopModeInfoIdx = DISPLAYCONFIG_PATH_DESKTOP_IMAGE_IDX_INVALID;
+    path.targetInfo.targetModeInfoIdx = DISPLAYCONFIG_PATH_TARGET_MODE_IDX_INVALID;
+    path.targetInfo.refreshRate = { view.refresh, 1 };
+    path.targetInfo.scanLineOrdering = DISPLAYCONFIG_SCANLINE_ORDERING_UNSPECIFIED;
+    path.targetInfo.rotation = DISPLAYCONFIG_ROTATION_IDENTITY;
+    path.targetInfo.scaling = DISPLAYCONFIG_SCALING_PREFERRED;
+    wanted.modes.push_back(mode);
+    wanted.paths.insert(wanted.paths.begin(), path);
+
+    const UINT32 flags = SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_VIRTUAL_MODE_AWARE
+        | (allowChanges ? SDC_ALLOW_CHANGES : 0);
+    return SetDisplayConfig(UINT32(wanted.paths.size()), wanted.paths.data(), UINT32(wanted.modes.size()), wanted.modes.data(), flags);
+}
+
+// Back to how the user has arranged the displays that are connected now.
+void restoreArrangement()
+{
+    const LONG result = SetDisplayConfig(0, nullptr, 0, nullptr, SDC_APPLY | SDC_USE_DATABASE_CURRENT);
+    if (result != ERROR_SUCCESS)
+        qWarning() << "Windows did not go back to its own arrangement of the displays:" << result;
+}
+
+// The size of text and everything else, which Windows keeps for each display. It has no documented
+// function for that; these two requests are what its own Settings app uses. They count in steps
+// from the scale Windows recommends for the display.
+void setScale(const Identity &display, int percent)
+{
+    struct GetScale
+    {
+        DISPLAYCONFIG_DEVICE_INFO_HEADER header;
+        INT32 smallest; // relative to the recommended one, so 0 or less
+        INT32 current;
+        INT32 largest;
+    };
+    struct SetScale
+    {
+        DISPLAYCONFIG_DEVICE_INFO_HEADER header;
+        INT32 step;
+    };
+    constexpr int kScales[] = { 100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, 500 };
+
+    Layout active;
+    if (!query(QDC_ONLY_ACTIVE_PATHS, active))
+        return;
+    const std::optional<DISPLAYCONFIG_PATH_INFO> path = activePath(active, display);
+    if (!path)
+        return;
+    GetScale get = {};
+    get.header.type = DISPLAYCONFIG_DEVICE_INFO_TYPE(-3);
+    get.header.size = sizeof(get);
+    get.header.adapterId = path->sourceInfo.adapterId;
+    get.header.id = path->sourceInfo.id;
+    if (DisplayConfigGetDeviceInfo(&get.header) != ERROR_SUCCESS)
+        return;
+    const auto nearest = std::min_element(std::begin(kScales), std::end(kScales),
+                                          [percent](int a, int b) { return std::abs(a - percent) < std::abs(b - percent); });
+    SetScale set = {};
+    set.header = get.header;
+    set.header.type = DISPLAYCONFIG_DEVICE_INFO_TYPE(-4);
+    set.header.size = sizeof(set);
+    set.step = std::clamp(get.smallest + INT32(nearest - std::begin(kScales)), get.smallest, std::max(get.smallest, get.largest));
+    if (set.step == get.current)
+        return;
+    const LONG result = DisplayConfigSetDeviceInfo(&set.header);
+    if (result != ERROR_SUCCESS)
+        qWarning() << "The scale of the virtual display could not be set:" << result;
+}
+
+// The graphics card that shows the main display. It can capture and encode the picture, as it does
+// without a virtual display. On a PC without a display: the one with the most memory.
+std::optional<LUID> graphicsCard()
+{
+    Layout active;
+    if (query(QDC_ONLY_ACTIVE_PATHS, active)) {
+        for (const DISPLAYCONFIG_PATH_INFO &path : active.paths) {
+            const DISPLAYCONFIG_MODE_INFO *source = modeAt(active, path.sourceInfo.sourceModeInfoIdx);
+            if (source && source->sourceMode.position.x == 0 && source->sourceMode.position.y == 0 && !isOurs(path))
+                return path.sourceInfo.adapterId;
+        }
+    }
+    std::optional<LUID> best;
+    SIZE_T memory = 0;
+    ComPtr<IDXGIFactory1> factory;
+    ComPtr<IDXGIAdapter1> adapter;
+    if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))))
+        return best;
+    for (UINT i = 0; SUCCEEDED(factory->EnumAdapters1(i, adapter.ReleaseAndGetAddressOf())); ++i) {
+        DXGI_ADAPTER_DESC1 desc = {};
+        if (SUCCEEDED(adapter->GetDesc1(&desc)) && !(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) && desc.DedicatedVideoMemory > memory) {
+            best = desc.AdapterLuid;
+            memory = desc.DedicatedVideoMemory;
+        }
+    }
+    return best;
+}
+
+// The display that is shown, or none. Belongs to the thread.
+class Display
+{
+public:
+    ~Display() { hide(); }
+
+    bool isShown() const { return m_current != nullptr; }
+
+    bool show(const ViewRequest &view)
+    {
+        QElapsedTimer timer;
+        timer.start();
+        if (!m_driver.isOpen()) {
+            if (!m_driver.open())
+                return false;
+            for (const Identity &identity : kIdentities)
+                m_driver.remove(identity); // left over from a process that has just ended
+            if (const std::optional<LUID> card = graphicsCard())
+                m_driver.setRenderAdapter(*card);
+        }
+        const char *how = "arranged";
+        const bool sameMode = m_current && m_view.width == view.width && m_view.height == view.height && m_view.refresh == view.refresh;
+        bool ok = false;
+        if (sameMode) {
+            ok = settle(*m_current, view, kArrivalMs);
+        } else if (m_current && m_resizes) {
+            how = "resized";
+            ok = m_driver.resize(*m_current, view) && settle(*m_current, view, kInPlaceMs);
+            // Not every Windows does that, so from now on there is a new display for a new size.
+            m_resizes = ok;
+        }
+        if (!ok && !sameMode) {
+            how = m_current ? "replaced" : "added";
+            ok = replace(view);
+        }
+        if (ok) {
+            setScale(*m_current, view.scale);
+            m_view = view;
+            m_settled.start();
+        }
+        qInfo().noquote() << QString("Virtual display %1x%2 at %3 Hz, %4 %: %5 %6 in %7 ms")
+                                 .arg(view.width).arg(view.height).arg(view.refresh).arg(view.scale)
+                                 .arg(how, ok ? QString() : QString("failed")).arg(timer.elapsed());
+        return ok;
+    }
+
+    void hide()
+    {
+        if (!m_driver.isOpen())
+            return;
+        for (const Identity &identity : kIdentities)
+            m_driver.remove(identity);
+        if (m_current) {
+            waitUntil(kGoneMs, [this] { return !connectedDisplays(*m_current).own; });
+            if (connectedDisplays(*m_current).others)
+                restoreArrangement();
+        }
+        m_current = nullptr;
+        m_driver.close();
+    }
+
+    // Every kPingMs. False when the display is gone, because the driver has ended.
+    bool keep()
+    {
+        if (!m_driver.ping())
+            return false;
+        // For a moment Windows may still put the displays back to what it remembers. Later on it is
+        // the user who changes something.
+        if (m_settled.isValid() && m_settled.elapsed() < kSettleMs && !isArranged(*m_current, m_view))
+            settle(*m_current, m_view, kInPlaceMs);
+        return true;
+    }
+
+private:
+    template <class Condition> bool waitUntil(int timeoutMs, Condition condition)
+    {
+        QElapsedTimer timer;
+        timer.start();
+        while (!condition()) {
+            if (timer.elapsed() > timeoutMs)
+                return false;
+            m_driver.ping();
+            Sleep(kPollMs);
+        }
+        return true;
+    }
+
+    // Arranges the displays until they stay like that.
+    bool settle(const Identity &display, const ViewRequest &view, int timeoutMs)
+    {
+        LONG result = ERROR_SUCCESS;
+        int attempts = 0;
+        const bool ok = waitUntil(timeoutMs, [&] {
+            if (isArranged(display, view))
+                return true;
+            // Exactly like that first. With changes allowed, Windows may take another size.
+            result = arrange(display, view, ++attempts % 4 == 0);
+            return result == ERROR_SUCCESS && isArranged(display, view);
+        });
+        if (!ok)
+            qWarning() << "The displays could not be arranged:" << result;
+        return ok;
+    }
+
+    // Another display with the new size takes over before the old one goes, so the windows move
+    // from one to the other.
+    bool replace(const ViewRequest &view)
+    {
+        const Identity &next = m_current == &kIdentities[0] ? kIdentities[1] : kIdentities[0];
+        if (!m_driver.add(next, view)) {
+            qWarning() << "The driver could not add a display:" << GetLastError();
+            return false;
+        }
+        const bool ok = waitUntil(kArrivalMs, [&] { return connectedDisplays(next).own.has_value(); }) && settle(next, view, kArrivalMs);
+        if (!ok) {
+            m_driver.remove(next);
+            return false;
+        }
+        const Identity *previous = m_current;
+        m_current = &next;
+        if (previous) {
+            m_driver.remove(*previous);
+            waitUntil(kGoneMs, [&] { return !connectedDisplays(*previous).own; });
+            // To Windows this is another set of displays, for which it may remember something.
+            return settle(next, view, kArrivalMs);
+        }
+        return true;
+    }
+
+    Driver m_driver;
+    const Identity *m_current = nullptr;
+    ViewRequest m_view; // of the current one
+    bool m_resizes = true;
+    QElapsedTimer m_settled;
+};
+
+} // namespace
+
+VirtualDisplay::VirtualDisplay(QObject *parent)
+    : QObject(parent)
+{
+}
+
+VirtualDisplay::~VirtualDisplay()
+{
+    if (!m_thread.joinable())
+        return;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_stop = true;
+    }
+    m_wake.notify_one();
+    m_thread.join();
+}
+
+bool VirtualDisplay::isInstalled()
+{
+    return !devicePath().empty();
+}
+
+void VirtualDisplay::show(const ViewRequest &view)
+{
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_wanted = view;
+        m_hideAt.reset();
+        m_changed = true;
+    }
+    if (!m_thread.joinable())
+        m_thread = std::thread([this] { run(); });
+    m_wake.notify_one();
+}
+
+void VirtualDisplay::hide(int afterMs)
+{
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (afterMs > 0) {
+            if (!m_wanted)
+                return;
+            m_hideAt = Clock::now() + std::chrono::milliseconds(afterMs);
+        } else {
+            m_wanted.reset();
+            m_hideAt.reset();
+            m_changed = true;
+        }
+    }
+    if (!m_thread.joinable())
+        m_thread = std::thread([this] { run(); });
+    m_wake.notify_one();
+}
+
+void VirtualDisplay::run()
+{
+    InputDesktop desktop;
+    Display display;
+    std::optional<ViewRequest> wanted;
+    int attempts = 0; // left to show it
+    for (;;) {
+        bool changed = false;
+        {
+            std::unique_lock<std::mutex> lock(m_mutex);
+            const auto awaited = [this] { return m_stop || m_changed || (m_hideAt && Clock::now() >= *m_hideAt); };
+            // Without a display and without a plan there is nothing to do.
+            if (display.isShown() || attempts > 0 || m_hideAt) {
+                Clock::time_point until = Clock::now() + std::chrono::milliseconds(kPingMs);
+                if (m_hideAt)
+                    until = std::min(until, *m_hideAt);
+                m_wake.wait_until(lock, until, awaited);
+            } else {
+                m_wake.wait(lock, [this] { return m_stop || m_changed || m_hideAt; });
+            }
+            if (m_stop)
+                break;
+            if (m_hideAt && Clock::now() >= *m_hideAt) {
+                m_wanted.reset();
+                m_hideAt.reset();
+                m_changed = true;
+            }
+            changed = m_changed;
+            m_changed = false;
+            wanted = m_wanted;
+        }
+
+        if (changed)
+            attempts = wanted ? kAttempts : 0;
+        if (!wanted) {
+            if (!changed)
+                continue;
+            desktop.follow();
+            display.hide();
+            emit statusChanged(isInstalled() ? DisplayStatus::Off : DisplayStatus::NotInstalled);
+            continue;
+        }
+        if (attempts > 0) {
+            if (!isInstalled()) {
+                attempts = 0;
+                emit statusChanged(DisplayStatus::NotInstalled);
+                continue;
+            }
+            // While a UAC prompt or the lock screen is up, only the service may change displays.
+            const bool ok = desktop.follow() && display.show(*wanted);
+            attempts = ok ? 0 : attempts - 1;
+            if (ok)
+                emit statusChanged(DisplayStatus::On);
+            else if (attempts == 0)
+                emit statusChanged(DisplayStatus::Failed);
+            continue;
+        }
+        if (display.isShown()) {
+            desktop.follow();
+            if (!display.keep()) {
+                display.hide();
+                attempts = kAttempts;
+            }
+        }
+    }
+    desktop.follow();
+}

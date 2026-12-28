@@ -37,6 +37,7 @@ qt_add_library(floofy_core STATIC
     src/core/Shortcut.h src/core/Shortcut.cpp
     src/core/SwitchLogic.h src/core/SwitchLogic.cpp
     src/core/Clock.h
+    src/core/ViewSize.h
     src/net/Types.h
     src/net/Link.h src/net/Link.cpp
     src/net/MasterSession.h src/net/MasterSession.cpp
@@ -69,8 +70,10 @@ qt_add_library(floofy_slave STATIC
     src/platform/win/Screens.h src/platform/win/Screens.cpp
     src/platform/win/VideoConverter.h src/platform/win/VideoConverter.cpp
     src/platform/win/VideoEncoder.h src/platform/win/VideoEncoder.cpp
+    src/platform/win/VirtualDisplay.h src/platform/win/VirtualDisplay.cpp
+    driver/FloofyDisplay.h
 )
-target_link_libraries(floofy_slave PUBLIC floofy_core user32 d3d11 dxgi dxguid mfplat mfuuid wmcodecdspuuid ole32)
+target_link_libraries(floofy_slave PUBLIC floofy_core user32 cfgmgr32 d3d11 dxgi dxguid mfplat mfuuid wmcodecdspuuid ole32)
 
 # ---------------------------------------------------------------------------
 # The service: gives the master control over programs that run as administrator on a slave.
@@ -225,6 +228,7 @@ foreach(test_name
         tst_mousechannel
         tst_outqueue
         tst_layout
+        tst_viewsize
         tst_shortcut
         tst_switchlogic
         tst_syncplan

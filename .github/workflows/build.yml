@@ -60,12 +60,15 @@ jobs:
         if: matrix.preset == 'debug'
         run: cmake --build --preset debug --target check_injector check_remote check_video -- -m
 
+      # Not from bash: on an administrator's account it lets every program it starts read any folder,
+      # and two tests need one that cannot be read.
       - name: Test
         if: matrix.preset == 'debug'
+        shell: pwsh
         run: ctest --preset debug
 
       - name: Lint the QML
-        if: matrix.preset == 'debug'
+        if: matrix.preset == 'debug' && !cancelled()
         run: cmake --build --preset debug --target Floofy_qmllint
 
       - uses: actions/upload-artifact@v4

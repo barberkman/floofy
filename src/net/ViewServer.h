@@ -22,16 +22,21 @@ public slots:
     void sendFrame(const floofy::VideoFrame &frame);
     void sendState(const floofy::ScreenState &state);
     void sendCursor(const floofy::CursorShape &cursor);
+    void setDisplay(quint8 status); // a DisplayStatus, which goes along with the screen's state
 
 signals:
     void viewingChanged(bool viewing);
     void frameRequested(bool keyFrame);
+    // Within what a display can be. The connection may be over right after: see ViewMode::Closed.
+    void viewRequested(const floofy::ViewRequest &view);
 
 private:
     void onMessage(const Message &message);
 
     Link *m_link = nullptr;
     bool m_viewing = false; // the master said hello
+    ScreenState m_state;    // the last one sent to it; status 0: none yet
+    quint8 m_display = DisplayStatus::Unknown;
 };
 
 } // namespace floofy

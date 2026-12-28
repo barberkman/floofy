@@ -11,7 +11,7 @@
 // Messages sent over the encrypted TCP connections (control, bulk and video).
 namespace floofy {
 
-constexpr quint8 kProtocolVersion = 5;
+constexpr quint8 kProtocolVersion = 6;
 constexpr quint16 kDefaultPort = 47600;
 // A slave listens for the bulk connection on the port after its own: another process may do that.
 constexpr quint16 kBulkPortOffset = 1;
@@ -38,6 +38,17 @@ enum : quint8 { Delete = 1, Confirmed = 2 };
 namespace ScreenStatus {
 // Protected: a UAC prompt or the lock screen, which a slave without the service cannot show.
 enum : quint8 { Showing = 1, Protected = 2, NoDisplay = 3, Failed = 4 };
+}
+namespace ViewMode {
+// What the slave's desktop looks like while the master looks at it. FitAlone: as large as the
+// master's page, on a virtual display, with the slave's own monitors off. FitBeside: the same, but
+// they stay on beside it. OwnScreen: as it is. Closed: the user has closed the view, so the slave
+// puts everything back at once instead of waiting whether the master returns.
+enum : quint8 { FitAlone = 0, FitBeside = 1, OwnScreen = 2, Closed = 3 };
+}
+namespace DisplayStatus {
+// The slave's virtual display. Unknown: it has not looked yet.
+enum : quint8 { Unknown = 0, NotInstalled = 1, Off = 2, On = 3, Failed = 4 };
 }
 
 // Control channel -----------------------------------------------------------
@@ -104,13 +115,16 @@ struct SyncDone { QString id; quint32 copied = 0; quint32 deleted = 0; quint32 f
 struct FrameRequest { bool keyFrame = false; };
 struct VideoFrame { bool keyFrame = false; quint32 ageUs = 0; QByteArray data; }; // H.264; age since the screen showed it
 // The slave's main display, relative to its desktop's top-left; the size is 0 until it is known.
-struct ScreenState { quint8 status = 0; qint32 x = 0; qint32 y = 0; qint32 width = 0; qint32 height = 0; };
+struct ScreenState { quint8 status = 0; qint32 x = 0; qint32 y = 0; qint32 width = 0; qint32 height = 0; quint8 display = 0; };
 struct CursorShape { bool visible = false; qint32 hotX = 0; qint32 hotY = 0; QByteArray png; }; // png: empty while not known
+// Master: how it wants to see the slave. The size is in pixels, scale in percent, refresh in Hz;
+// only the Fit modes use them.
+struct ViewRequest { quint8 mode = ViewMode::OwnScreen; qint32 width = 0; qint32 height = 0; quint16 scale = 100; quint16 refresh = 60; };
 
 using Message = std::variant<Hello, Screen, Ping, Pong, Enter, Leave, MouseButton, MouseWheel, Key,
                              Clipboard, FileBegin, FileChunk, FileEnd, FileCancel, FileResult,
                              SyncPairs, SyncStart, SyncList, SyncNeed, SyncEnd, SyncDone,
-                             FrameRequest, VideoFrame, ScreenState, CursorShape>;
+                             FrameRequest, VideoFrame, ScreenState, CursorShape, ViewRequest>;
 
 QByteArray encode(const Message &message);
 // nullopt for an unknown type, a short message or trailing bytes.

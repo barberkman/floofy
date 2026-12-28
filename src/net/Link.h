@@ -27,6 +27,9 @@ public:
     void start();
     void send(const Message &message);
     void close();
+    // Blocks until the other side has closed the connection, or for that long, without passing on
+    // what still arrives. For a last message: after close() it might not get there.
+    void waitForClose(int timeoutMs);
 
     bool isReady() const { return m_state == Ready; }
     Channel channel() const { return m_channel; }

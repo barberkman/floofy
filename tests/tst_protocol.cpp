@@ -32,9 +32,15 @@ private slots:
         QCOMPARE(frame.keyFrame, true);
         QCOMPARE(frame.ageUs, 12345u);
         QCOMPARE(frame.data, QByteArray("h264"));
-        const ScreenState state = roundTrip(ScreenState{ ScreenStatus::Protected, -1, 2, 3, 4 });
+        const ScreenState state = roundTrip(ScreenState{ ScreenStatus::Protected, -1, 2, 3, 4, DisplayStatus::On });
         QCOMPARE(state.status, quint8(ScreenStatus::Protected));
         QCOMPARE(QRect(state.x, state.y, state.width, state.height), QRect(-1, 2, 3, 4));
+        QCOMPARE(state.display, quint8(DisplayStatus::On));
+        const ViewRequest view = roundTrip(ViewRequest{ ViewMode::FitBeside, 1320, 1062, 150, 144 });
+        QCOMPARE(view.mode, quint8(ViewMode::FitBeside));
+        QCOMPARE(QSize(view.width, view.height), QSize(1320, 1062));
+        QCOMPARE(view.scale, quint16(150));
+        QCOMPARE(view.refresh, quint16(144));
         const CursorShape cursor = roundTrip(CursorShape{ true, 5, 6, "png" });
         QCOMPARE(cursor.visible, true);
         QCOMPARE(cursor.hotX, 5);

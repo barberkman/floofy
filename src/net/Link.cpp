@@ -51,6 +51,14 @@ void Link::close()
     m_socket->abort();
 }
 
+void Link::waitForClose(int timeoutMs)
+{
+    if (m_state != Ready)
+        return;
+    m_paused = true;
+    m_socket->waitForDisconnected(timeoutMs);
+}
+
 qint64 Link::bytesToWrite() const
 {
     return m_socket->bytesToWrite();

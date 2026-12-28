@@ -14,6 +14,7 @@ namespace {
 
 constexpr int kIdleMs = 100;  // how long to wait for a change before looking for a stop
 constexpr int kRetryMs = 250; // while the screen cannot be captured
+constexpr int kPatience = 6;  // tries before that is reported: for a moment it is normal when displays change
 // When motion stops, the last picture is encoded a few more times: that is what makes it sharp.
 constexpr int kRepeats = 5;
 constexpr int kRepeatMs = 30;
@@ -106,6 +107,7 @@ void ScreenStreamer::run()
         int generation = 0; // of the capture that the encoder was opened for; 0: it must be opened
         int repeats = 0;
         int hardwareFailures = 0;
+        int misses = 0; // tries in a row without a picture
         ScreenState reported;
 
         const auto report = [&](quint8 status) {
@@ -121,11 +123,14 @@ void ScreenStreamer::run()
             if (capture.takeCursorChange())
                 emit cursorChanged(shapeOf(capture.cursor()));
             if (result != ScreenCapture::Result::Picture && result != ScreenCapture::Result::Unchanged) {
-                report(result == ScreenCapture::Result::Protected ? ScreenStatus::Protected
-                       : result == ScreenCapture::Result::NoDisplay ? ScreenStatus::NoDisplay : ScreenStatus::Failed);
+                if (result == ScreenCapture::Result::Protected)
+                    report(ScreenStatus::Protected);
+                else if (++misses >= kPatience)
+                    report(result == ScreenCapture::Result::NoDisplay ? ScreenStatus::NoDisplay : ScreenStatus::Failed);
                 pause(kRetryMs);
                 continue;
             }
+            misses = 0;
             if (!capture.picture())
                 continue; // the display is just changing
 

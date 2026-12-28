@@ -10,6 +10,7 @@ constexpr int kAttemptTimeoutMs = 3000;
 constexpr int kRetryDelayMs = 1000;
 // Frames on their way at once: one is being sent while the slave makes the next.
 constexpr int kFramesInFlight = 2;
+constexpr int kLeaveTimeoutMs = 300;
 } // namespace
 
 ViewClient::ViewClient(QObject *parent)
@@ -42,6 +43,23 @@ void ViewClient::stop()
 {
     m_active = false; // no reconnecting from here on
     linkLost();
+}
+
+void ViewClient::leave()
+{
+    if (m_connected) {
+        m_link->disconnect(this);
+        m_link->send(ViewRequest{ ViewMode::Closed });
+        m_link->waitForClose(kLeaveTimeoutMs);
+    }
+    stop();
+}
+
+void ViewClient::setView(const ViewRequest &view)
+{
+    m_view = view;
+    if (m_connected)
+        m_link->send(view);
 }
 
 void ViewClient::connectNow()
@@ -98,6 +116,9 @@ void ViewClient::onMessage(const Message &message)
         m_owed = kFramesInFlight;
         m_keyFrame = true;
         emit connectedChanged(true);
+        // Before the first picture is asked for: the slave can start changing its displays.
+        if (m_view)
+            m_link->send(*m_view);
         request();
     } else if (!m_connected) {
         return;

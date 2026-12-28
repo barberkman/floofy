@@ -130,6 +130,7 @@ struct ViewSlave : Slave
     ViewServer view;
     QSignalSpy viewing{ &view, &ViewServer::viewingChanged };
     QList<bool> requests; // keyFrame of each
+    QList<ViewRequest> wanted;
     bool answers = true;
     int frames = 0;
 
@@ -142,6 +143,7 @@ struct ViewSlave : Slave
             if (!connected)
                 view.stop();
         });
+        QObject::connect(&view, &ViewServer::viewRequested, &view, [this](const ViewRequest &request) { wanted.append(request); });
         QObject::connect(&view, &ViewServer::frameRequested, &view, [this](bool keyFrame) {
             requests.append(keyFrame);
             if (answers)
@@ -645,6 +647,78 @@ private slots:
         QTest::qWait(1500);
         QCOMPARE(slave.view.isViewing(), false);
         QCOMPARE(master.status[1].state, SlaveStatus::Connected);
+    }
+
+    void theSlaveIsToldHowTheMasterWantsToSeeIt()
+    {
+        ViewSlave slave(m_key);
+        Master master;
+        const SlaveConfig config = slave.config(1, m_key);
+        master.hub.setSlaves({ config });
+        QTRY_COMPARE(slave.master.count(), 1);
+
+        // Before the first picture, so the own screen does not flash up.
+        View view;
+        view.client.setView({ ViewMode::FitAlone, 1320, 1062, 125, 144 });
+        QList<int> wantedAtFrame;
+        connect(&slave.view, &ViewServer::frameRequested, this, [&] { wantedAtFrame.append(int(slave.wanted.size())); });
+        view.client.connectTo("127.0.0.1", config.port, m_key);
+        QTRY_VERIFY(!wantedAtFrame.isEmpty());
+        QCOMPARE(wantedAtFrame[0], 1);
+        QCOMPARE(slave.wanted[0].mode, quint8(ViewMode::FitAlone));
+        QCOMPARE(QSize(slave.wanted[0].width, slave.wanted[0].height), QSize(1320, 1062));
+        QCOMPARE(slave.wanted[0].scale, quint16(125));
+        QCOMPARE(slave.wanted[0].refresh, quint16(144));
+
+        // At once, also while no pictures are wanted, and never more than a display can be.
+        view.client.setPaused(true);
+        view.client.setView({ ViewMode::FitBeside, 1000000, -5, 9000, 0 });
+        QTRY_COMPARE(slave.wanted.size(), 2);
+        QCOMPARE(slave.wanted[1].mode, quint8(ViewMode::FitBeside));
+        QCOMPARE(QSize(slave.wanted[1].width, slave.wanted[1].height), QSize(8192, 480));
+        QCOMPARE(slave.wanted[1].scale, quint16(500));
+        QCOMPARE(slave.wanted[1].refresh, quint16(24));
+        view.client.setView({ quint8(ViewMode::Closed + 1), 1320, 1062 }); // not known
+        view.client.setView({ ViewMode::FitBeside, 1400, 1000 });
+        QTRY_COMPARE(slave.wanted.size(), 3);
+        QCOMPARE(slave.wanted[2].width, 1400);
+
+        // Told again after the connection was lost, which the slave does not take for closing.
+        view.client.setPaused(false);
+        slave.view.stop();
+        QTRY_COMPARE_WITH_TIMEOUT(slave.wanted.size(), 4, 10000);
+        QCOMPARE(slave.wanted[3].width, 1400);
+
+        // Closed by the user. The slave hears of it although pictures are on their way.
+        view.client.leave();
+        QTRY_COMPARE(slave.wanted.size(), 5);
+        QCOMPARE(slave.wanted[4].mode, quint8(ViewMode::Closed));
+        QCOMPARE(slave.view.isViewing(), false);
+        QTest::qWait(1500);
+        QCOMPARE(slave.view.isViewing(), false);
+        QCOMPARE(master.status[1].state, SlaveStatus::Connected);
+    }
+
+    void theVirtualDisplaysStatusComesWithTheScreens()
+    {
+        ViewSlave slave(m_key);
+        Master master;
+        master.hub.setSlaves({ slave.config(1, m_key) });
+        QTRY_COMPARE(slave.master.count(), 1);
+        View view;
+        view.client.connectTo("127.0.0.1", slave.session.port(), m_key);
+        QTRY_COMPARE(slave.viewing.count(), 1);
+
+        slave.view.setDisplay(DisplayStatus::Off); // nothing to send yet
+        slave.view.sendState({ ScreenStatus::Showing, 0, 0, 2560, 1440 });
+        slave.view.setDisplay(DisplayStatus::On);
+        slave.view.setDisplay(DisplayStatus::On);
+        QTRY_COMPARE(view.states.count(), 2);
+        QTest::qWait(100);
+        QCOMPARE(view.states.count(), 2);
+        QCOMPARE(view.states[0][0].value<ScreenState>().display, quint8(DisplayStatus::Off));
+        QCOMPARE(view.states[1][0].value<ScreenState>().display, quint8(DisplayStatus::On));
+        QCOMPARE(view.states[1][0].value<ScreenState>().width, 2560);
     }
 
     void aWrongKeyShowsNothing()

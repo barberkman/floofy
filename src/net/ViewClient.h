@@ -4,6 +4,8 @@
 
 #include <QTimer>
 
+#include <optional>
+
 class QTcpSocket;
 
 namespace floofy {
@@ -20,6 +22,11 @@ public:
 
     void connectTo(const QString &address, quint16 port, const SecretKey &key); // keeps reconnecting
     void stop();
+    // The user has closed the view: stop, and have the slave put its displays back at once. Blocks
+    // for a round trip.
+    void leave();
+    // How to see the slave from now on, also after a reconnect.
+    void setView(const ViewRequest &view);
     // While paused no more frames are asked for, so the slave stops making them.
     void setPaused(bool paused);
 
@@ -51,6 +58,7 @@ private:
     QTimer m_attemptTimer;    // connecting and saying hello must finish in time
     QTimer m_retryTimer;
 
+    std::optional<ViewRequest> m_view;
     bool m_paused = false;
     int m_owed = 0; // requests to send as soon as it is not paused
     bool m_keyFrame = false;
