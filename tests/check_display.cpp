@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <thread>
 
 #include <cstdio>
 
@@ -112,16 +113,18 @@ bool waitForMonitors(const QList<QRect> &expected, int timeoutMs)
 // Whether Floofy can take a picture of the main display.
 bool canCapture(const QSize &size)
 {
-    ScreenCapture capture;
-    QElapsedTimer timer;
-    timer.start();
-    while (timer.elapsed() < 3000) {
-        SetCursorPos(100 + int(timer.elapsed()) % 50, 100); // so that something changes
-        capture.next(100);
-        if (capture.picture())
-            return capture.screen().size() == size;
-    }
-    return false;
+    bool ok = false;
+    std::thread([&] { // see InputDesktop: not on a thread with an event loop
+        ScreenCapture capture;
+        QElapsedTimer timer;
+        timer.start();
+        while (!ok && timer.elapsed() < 3000) {
+            SetCursorPos(100 + int(timer.elapsed()) % 50, 100); // so that something changes
+            capture.next(100);
+            ok = capture.picture() && capture.screen().size() == size;
+        }
+    }).join();
+    return ok;
 }
 
 // False when it could not be shown at all.
@@ -153,6 +156,7 @@ int main(int argc, char *argv[])
 {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     qputenv("QT_FORCE_STDERR_LOGGING", "1"); // what VirtualDisplay has to say
+    qSetMessagePattern("      [%{time process} s] %{message}");
     QCoreApplication app(argc, argv);
 
     if (app.arguments().value(1) == "crash") { // started by the last step below

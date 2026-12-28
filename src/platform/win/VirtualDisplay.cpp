@@ -17,7 +17,6 @@
 #include "../../../driver/FloofyDisplay.h"
 
 #include <algorithm>
-#include <functional>
 #include <iterator>
 #include <string>
 #include <vector>
@@ -34,7 +33,9 @@ constexpr int kPollMs = 50;      // while waiting for Windows
 constexpr int kArrivalMs = 3000; // until a new display can be used
 constexpr int kGoneMs = 2000;    // until a removed one is really gone
 constexpr int kInPlaceMs = 1000; // until a display must have its new size, else it is replaced
-constexpr int kSettleMs = 5000;  // Windows may still rearrange the displays that long
+constexpr int kStableMs = 300;   // an arrangement that lasts that long is there to stay, normally
+constexpr int kSettleMs = 5000;  // after a change Windows may still rearrange the displays that long
+constexpr int kWatchMs = 200;    // how often to look meanwhile
 constexpr int kAttempts = 3;     // every one may make the screens flicker
 
 // Two displays, used in turn when a new size needs a new one. Always the same two, as Windows keeps
@@ -351,36 +352,7 @@ LONG arrange(const Identity &display, const ViewRequest &view, bool allowChanges
     path.targetInfo.rotation = DISPLAYCONFIG_ROTATION_IDENTITY;
     path.targetInfo.scaling = DISPLAYCONFIG_SCALING_PREFERRED;
 
-    const LONG result = apply(wanted, SDC_APPLY | (allowChanges ? SDC_ALLOW_CHANGES : 0));
-    if (result == ERROR_INVALID_PARAMETER) { // TEMPORARY: which part of it is invalid?
-        const auto probe = [&](const char *what, UINT32 flags, const std::function<void(Layout &)> &change) {
-            Layout other = wanted;
-            change(other);
-            qWarning() << "  probe" << what << "->" << apply(other, SDC_VALIDATE | flags) << "with changes" << apply(other, SDC_VALIDATE | SDC_ALLOW_CHANGES | flags);
-        };
-        qWarning() << "  own path: flags" << Qt::hex << connected.own->flags << "source" << connected.own->sourceInfo.id << connected.own->sourceInfo.modeInfoIdx
-                   << "target" << connected.own->targetInfo.modeInfoIdx << "scaling" << connected.own->targetInfo.scaling << "rotation"
-                   << connected.own->targetInfo.rotation << "tech" << connected.own->targetInfo.outputTechnology << "paths" << wanted.paths.size() << "modes" << wanted.modes.size();
-        probe("as it is", 0, [](Layout &) {});
-        probe("any rate", 0, [](Layout &l) { l.paths[0].targetInfo.refreshRate = { 0, 0 }; l.paths[0].targetInfo.scanLineOrdering = DISPLAYCONFIG_SCANLINE_ORDERING_UNSPECIFIED; });
-        probe("scaling identity", 0, [](Layout &l) { l.paths[0].targetInfo.scaling = DISPLAYCONFIG_SCALING_IDENTITY; });
-        probe("scaling as found", 0, [&](Layout &l) { l.paths[0].targetInfo.scaling = connected.own->targetInfo.scaling; });
-        probe("clone group 0", 0, [](Layout &l) { l.paths[0].sourceInfo.cloneGroupId = 0; });
-        probe("only ours", 0, [](Layout &l) { l.paths.resize(1); l.modes.resize(1); });
-        probe("only ours, any rate", 0, [](Layout &l) { l.paths.resize(1); l.modes.resize(1); l.paths[0].targetInfo.refreshRate = { 0, 0 }; l.paths[0].targetInfo.scanLineOrdering = DISPLAYCONFIG_SCANLINE_ORDERING_UNSPECIFIED; });
-        probe("saved", SDC_SAVE_TO_DATABASE, [](Layout &) {});
-        Layout active;
-        if (query(QDC_ONLY_ACTIVE_PATHS, active)) {
-            qWarning() << "  probe the present layout ->" << apply(active, SDC_VALIDATE);
-            for (DISPLAYCONFIG_PATH_INFO &p : active.paths) {
-                const DISPLAYCONFIG_MODE_INFO *m = modeAt(active, p.sourceInfo.sourceModeInfoIdx);
-                qWarning() << "   " << QString::fromStdWString(nameOf(p)) << (m ? m->sourceMode.width : 0) << (m ? m->sourceMode.height : 0) << "at"
-                           << (m ? m->sourceMode.position.x : -1) << (m ? m->sourceMode.position.y : -1) << "rate" << p.targetInfo.refreshRate.Numerator
-                           << p.targetInfo.refreshRate.Denominator << "scaling" << p.targetInfo.scaling << "order" << p.targetInfo.scanLineOrdering;
-            }
-        }
-    }
-    return result;
+    return apply(wanted, SDC_APPLY | (allowChanges ? SDC_ALLOW_CHANGES : 0));
 }
 
 // Back to how the user has arranged the displays that are connected now.
@@ -437,29 +409,31 @@ void setScale(const Identity &display, int percent)
         qWarning() << "The scale of the virtual display could not be set:" << result;
 }
 
-// The graphics card that shows the main display. It can capture and encode the picture, as it does
-// without a virtual display. On a PC without a display: the one with the most memory.
+// The graphics card that Windows captures the main display from, see ScreenCapture. It can encode
+// the picture, too. On a PC without a display: the one with the most memory. None when there are only
+// Windows' own stand-ins for a card.
 std::optional<LUID> graphicsCard()
 {
-    Layout active;
-    if (query(QDC_ONLY_ACTIVE_PATHS, active)) {
-        for (const DISPLAYCONFIG_PATH_INFO &path : active.paths) {
-            const DISPLAYCONFIG_MODE_INFO *source = modeAt(active, path.sourceInfo.sourceModeInfoIdx);
-            if (source && source->sourceMode.position.x == 0 && source->sourceMode.position.y == 0 && !isOurs(path))
-                return path.sourceInfo.adapterId;
-        }
-    }
     std::optional<LUID> best;
     SIZE_T memory = 0;
     ComPtr<IDXGIFactory1> factory;
     ComPtr<IDXGIAdapter1> adapter;
     if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))))
         return best;
-    for (UINT i = 0; SUCCEEDED(factory->EnumAdapters1(i, adapter.ReleaseAndGetAddressOf())); ++i) {
-        DXGI_ADAPTER_DESC1 desc = {};
-        if (SUCCEEDED(adapter->GetDesc1(&desc)) && !(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) && desc.DedicatedVideoMemory > memory) {
-            best = desc.AdapterLuid;
-            memory = desc.DedicatedVideoMemory;
+    for (UINT a = 0; SUCCEEDED(factory->EnumAdapters1(a, adapter.ReleaseAndGetAddressOf())); ++a) {
+        DXGI_ADAPTER_DESC1 card = {};
+        if (FAILED(adapter->GetDesc1(&card)) || (card.Flags & DXGI_ADAPTER_FLAG_SOFTWARE))
+            continue;
+        ComPtr<IDXGIOutput> output;
+        for (UINT o = 0; SUCCEEDED(adapter->EnumOutputs(o, output.ReleaseAndGetAddressOf())); ++o) {
+            DXGI_OUTPUT_DESC desc = {};
+            if (SUCCEEDED(output->GetDesc(&desc)) && desc.AttachedToDesktop && desc.DesktopCoordinates.left == 0
+                && desc.DesktopCoordinates.top == 0)
+                return card.AdapterLuid;
+        }
+        if (card.DedicatedVideoMemory > memory) {
+            best = card.AdapterLuid;
+            memory = card.DedicatedVideoMemory;
         }
     }
     return best;
@@ -472,6 +446,7 @@ public:
     ~Display() { hide(); }
 
     bool isShown() const { return m_current != nullptr; }
+    bool isSettling() const { return m_settled.isValid() && m_settled.elapsed() < kSettleMs; }
 
     bool show(const ViewRequest &view)
     {
@@ -528,15 +503,24 @@ public:
         m_driver.close();
     }
 
-    // Every kPingMs. False when the display is gone, because the driver has ended.
+    // Every kPingMs, or kWatchMs while it settles. False when the display is gone.
     bool keep()
     {
         if (!m_driver.ping())
+            return false; // and the driver with it
+        Layout active;
+        if (!query(QDC_ONLY_ACTIVE_PATHS, active))
+            return true;
+        if (!activePath(active, *m_current) && !connectedDisplays(*m_current).own) {
+            qWarning().noquote() << "The virtual display is gone. There are:" << describeDisplays();
             return false;
+        }
         // For a moment Windows may still put the displays back to what it remembers. Later on it is
         // the user who changes something.
-        if (m_settled.isValid() && m_settled.elapsed() < kSettleMs && !isArranged(*m_current, m_view))
+        if (isSettling() && !isArranged(*m_current, m_view)) {
+            qInfo().noquote() << "Windows has rearranged the displays:" << describeDisplays();
             settle(*m_current, m_view, kInPlaceMs);
+        }
         return true;
     }
 
@@ -559,13 +543,18 @@ private:
     {
         LONG result = ERROR_SUCCESS;
         int attempts = 0;
+        QElapsedTimer stable;
         const bool ok = waitUntil(timeoutMs, [&] {
-            if (isArranged(display, view))
-                return true;
+            if (isArranged(display, view)) {
+                if (!stable.isValid())
+                    stable.start();
+                return stable.elapsed() >= kStableMs;
+            }
+            stable.invalidate();
             m_touched = true;
             // Exactly like that first. With changes allowed, Windows may take another size.
             result = arrange(display, view, ++attempts % 4 == 0);
-            return result == ERROR_SUCCESS && isArranged(display, view);
+            return false;
         });
         if (!ok)
             qWarning().noquote() << "The displays could not be arranged:" << result << "with" << describeDisplays();
@@ -680,7 +669,7 @@ void VirtualDisplay::run()
             const auto awaited = [this] { return m_stop || m_changed || (m_hideAt && Clock::now() >= *m_hideAt); };
             // Without a display and without a plan there is nothing to do.
             if (display.isShown() || attempts > 0 || missing || m_hideAt) {
-                Clock::time_point until = Clock::now() + std::chrono::milliseconds(kPingMs);
+                Clock::time_point until = Clock::now() + std::chrono::milliseconds(display.isSettling() ? kWatchMs : kPingMs);
                 if (m_hideAt)
                     until = std::min(until, *m_hideAt);
                 m_wake.wait_until(lock, until, awaited);

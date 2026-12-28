@@ -50,13 +50,15 @@ jobs:
           arch: win64_msvc2019_64
           cache: true
 
-      # The preset asks for Visual Studio 2019, which the runner does not have.
+      # The preset asks for Visual Studio 2019, which the runners do not have.
       - name: Build
+        env:
+          GENERATOR: ${{ matrix.os == 'windows-2025' && 'Visual Studio 18 2026' || 'Visual Studio 17 2022' }}
         run: |
           set -euo pipefail
           export QTDIR="$QT_ROOT_DIR"
           export VCPKG_ROOT="$VCPKG_INSTALLATION_ROOT"
-          cmake --preset windows -G "Visual Studio 17 2022"
+          cmake --preset windows -G "$GENERATOR"
           case ${{ matrix.job }} in
             deploy) cmake --build --preset deploy -- -m ;;
             debug) cmake --build --preset debug -- -m ;;
@@ -95,10 +97,6 @@ jobs:
           if ($check) {
             Get-CimInstance Win32_VideoController | Format-List Name, Status, DriverVersion
             Get-PnpDevice -Class Monitor, Display | Format-Table Status, Present, InstanceId, FriendlyName -AutoSize
-            foreach ($log in 'Microsoft-Windows-DriverFrameworks-UserMode/Operational', 'System') {
-              Get-WinEvent -LogName $log -MaxEvents 25 -ErrorAction SilentlyContinue |
-                Format-List TimeCreated, LevelDisplayName, ProviderName, Message
-            }
           }
           $uninstall = Start-Process build\Debug\FloofyService.exe '--uninstall-display' -Wait -PassThru
           "--uninstall-display ended with $($uninstall.ExitCode)"
