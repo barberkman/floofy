@@ -88,6 +88,14 @@ jobs:
           Get-PnpDevice -InstanceId 'ROOT\FLOOFYDISPLAY\*' | Format-List Status, Problem, InstanceId, FriendlyName
           & build\Debug\check_display.exe
           $check = $LASTEXITCODE
+          if ($check) {
+            Get-CimInstance Win32_VideoController | Format-List Name, Status, DriverVersion
+            Get-PnpDevice -Class Monitor, Display | Format-Table Status, Present, InstanceId, FriendlyName -AutoSize
+            foreach ($log in 'Microsoft-Windows-DriverFrameworks-UserMode/Operational', 'System') {
+              Get-WinEvent -LogName $log -MaxEvents 25 -ErrorAction SilentlyContinue |
+                Format-List TimeCreated, LevelDisplayName, ProviderName, Message
+            }
+          }
           $uninstall = Start-Process build\Debug\FloofyService.exe '--uninstall-display' -Wait -PassThru
           "--uninstall-display ended with $($uninstall.ExitCode)"
           $left = @(Get-ChildItem Cert:\LocalMachine\Root, Cert:\LocalMachine\TrustedPublisher | Where-Object Subject -like '*Floofy*') +

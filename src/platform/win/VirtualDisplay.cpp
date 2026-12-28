@@ -5,6 +5,7 @@
 #include <QDebug>
 #include <QElapsedTimer>
 #include <QSize>
+#include <QStringList>
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -103,7 +104,7 @@ public:
         FloofyDisplay::SetRenderAdapter in = { adapter };
         return request(FloofyDisplay::kSetRenderAdapter, &in, sizeof(in));
     }
-    bool add(const Identity &identity, const ViewRequest &view)
+    bool add(const Identity &identity, const ViewRequest &view, FloofyDisplay::Added &out)
     {
         FloofyDisplay::Add in = {};
         in.width = UINT(view.width);
@@ -112,7 +113,6 @@ public:
         in.monitor = identity.guid;
         qstrncpy(in.name, identity.driverName, sizeof(in.name));
         qstrncpy(in.serial, identity.serial, sizeof(in.serial));
-        FloofyDisplay::Added out = {};
         return request(FloofyDisplay::kAdd, &in, sizeof(in), &out, sizeof(out));
     }
     bool resize(const Identity &identity, const ViewRequest &view)
@@ -215,6 +215,24 @@ Connected connectedDisplays(const Identity &display)
         }
     }
     return result;
+}
+
+// For the log: every display Windows knows of.
+QString describeDisplays()
+{
+    Layout all;
+    if (!query(QDC_ALL_PATHS, all))
+        return "Windows does not tell";
+    QStringList list;
+    for (const DISPLAYCONFIG_PATH_INFO &path : all.paths) {
+        if (!path.targetInfo.targetAvailable)
+            continue;
+        const QString name = QString("\"%1\" (output %2 of card %3)").arg(QString::fromStdWString(nameOf(path)))
+                                 .arg(path.targetInfo.id).arg(path.targetInfo.adapterId.LowPart, 0, 16);
+        if (!list.contains(name) && !list.contains(name + " on"))
+            list.append(path.flags & DISPLAYCONFIG_PATH_ACTIVE ? name + " on" : name);
+    }
+    return list.isEmpty() ? "none" : list.join(", ");
 }
 
 // Is that display the main one, in that size, and are the others on or off as they should be?
@@ -493,7 +511,7 @@ private:
             return result == ERROR_SUCCESS && isArranged(display, view);
         });
         if (!ok)
-            qWarning() << "The displays could not be arranged:" << result;
+            qWarning().noquote() << "The displays could not be arranged:" << result << "with" << describeDisplays();
         return ok;
     }
 
@@ -502,12 +520,17 @@ private:
     bool replace(const ViewRequest &view)
     {
         const Identity &next = m_current == &kIdentities[0] ? kIdentities[1] : kIdentities[0];
-        if (!m_driver.add(next, view)) {
+        FloofyDisplay::Added added = {};
+        if (!m_driver.add(next, view, added)) {
             qWarning() << "The driver could not add a display:" << GetLastError();
             return false;
         }
-        const bool ok = waitUntil(kArrivalMs, [&] { return connectedDisplays(next).own.has_value(); }) && settle(next, view, kArrivalMs);
-        if (!ok) {
+        qInfo().noquote() << QString("Added \"%1\" as output %2 of card %3").arg(QString(next.driverName)).arg(added.target)
+                                 .arg(added.adapter.LowPart, 0, 16);
+        const bool arrived = waitUntil(kArrivalMs, [&] { return connectedDisplays(next).own.has_value(); });
+        if (!arrived)
+            qWarning().noquote() << "Windows does not know the new display. The ones it knows:" << describeDisplays();
+        if (!arrived || !settle(next, view, kArrivalMs)) {
             m_driver.remove(next);
             return false;
         }

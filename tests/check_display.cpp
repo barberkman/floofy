@@ -150,6 +150,7 @@ void show(VirtualDisplay &display, const ViewRequest &view, int others)
 int main(int argc, char *argv[])
 {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    qputenv("QT_FORCE_STDERR_LOGGING", "1"); // what VirtualDisplay has to say
     QCoreApplication app(argc, argv);
 
     if (app.arguments().value(1) == "crash") { // started by the last step below
