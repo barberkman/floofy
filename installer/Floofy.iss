@@ -69,6 +69,10 @@ Name: "{autoprograms}\Floofy"; Filename: "{app}\Floofy.exe"
 ; As the user, not as administrator. Also after an update without the wizard.
 Filename: "{app}\Floofy.exe"; Description: "Open Floofy"; Flags: nowait postinstall runasoriginaluser
 
+[UninstallDelete]
+; When the service of a zip version has made the folder, the installer has not and would leave it.
+Type: dirifempty; Name: "{app}"
+
 [Code]
 const
   ServiceName = 'FloofyService';
