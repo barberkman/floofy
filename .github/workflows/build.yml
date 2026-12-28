@@ -15,13 +15,14 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Two jobs, so that neither waits for the other: the version to try, and the tests.
+  # Three jobs, so that none waits for another: "deploy" makes the version to try, "debug" runs the
+  # tests, and "display" tries the virtual display's driver.
   build:
     strategy:
       fail-fast: false
       matrix:
-        preset: [deploy, debug]
-    name: ${{ matrix.preset }}
+        job: [deploy, debug, display]
+    name: ${{ matrix.job }}
     runs-on: windows-2022
     defaults:
       run:
@@ -53,24 +54,28 @@ jobs:
           export QTDIR="$QT_ROOT_DIR"
           export VCPKG_ROOT="$VCPKG_INSTALLATION_ROOT"
           cmake --preset windows -G "Visual Studio 17 2022"
-          cmake --build --preset ${{ matrix.preset }} -- -m
+          case ${{ matrix.job }} in
+            deploy) cmake --build --preset deploy -- -m ;;
+            debug) cmake --build --preset debug -- -m ;;
+            display) cmake --build --preset debug --target FloofyService check_display -- -m ;;
+          esac
 
       # Built on request only, so nothing else notices when they no longer compile.
       - name: Build the manual checks
-        if: matrix.preset == 'debug'
+        if: matrix.job == 'debug'
         run: cmake --build --preset debug --target check_injector check_remote check_video check_display -- -m
 
       # Not from bash: on an administrator's account it lets every program it starts read any folder,
       # and two tests need one that cannot be read.
       - name: Test
-        if: matrix.preset == 'debug'
+        if: matrix.job == 'debug'
         shell: pwsh
         run: ctest --preset debug
 
       # The driver on a real Windows: added, resized, arranged and gone again, also after a crash.
       # This machine runs in test mode and has no graphics card, so a pass here is not the last word.
       - name: Check the virtual display
-        if: matrix.preset == 'debug' && !cancelled()
+        if: matrix.job == 'display'
         shell: pwsh
         run: |
           $env:PATH = "$env:QT_ROOT_DIR\bin;$env:PATH"
@@ -92,11 +97,11 @@ jobs:
           if ($check -or $uninstall.ExitCode) { throw "The check ended with $check" }
 
       - name: Lint the QML
-        if: matrix.preset == 'debug' && !cancelled()
+        if: matrix.job == 'debug'
         run: cmake --build --preset debug --target Floofy_qmllint
 
       - uses: actions/upload-artifact@v4
-        if: matrix.preset == 'deploy'
+        if: matrix.job == 'deploy'
         with:
           name: Floofy
           path: floofy/build/deploy
