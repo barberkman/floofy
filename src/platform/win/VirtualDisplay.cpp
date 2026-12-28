@@ -17,6 +17,7 @@
 #include "../../../driver/FloofyDisplay.h"
 
 #include <algorithm>
+#include <functional>
 #include <iterator>
 #include <string>
 #include <vector>
@@ -254,6 +255,35 @@ bool isArranged(const Identity &display, const ViewRequest &view)
         && target->targetMode.targetVideoSignalInfo.activeSize.cy == height;
 }
 
+// Takes a path over into another layout, with the modes it needs.
+void copyPath(const Layout &from, DISPLAYCONFIG_PATH_INFO path, Layout &to)
+{
+    // Displays that show the same picture share its mode.
+    const auto copyMode = [&](UINT32 index, UINT32 none) {
+        const DISPLAYCONFIG_MODE_INFO *mode = modeAt(from, index);
+        if (!mode)
+            return none;
+        for (size_t i = 0; i < to.modes.size(); ++i) {
+            const DISPLAYCONFIG_MODE_INFO &other = to.modes[i];
+            if (other.infoType == mode->infoType && other.id == mode->id && other.adapterId.LowPart == mode->adapterId.LowPart
+                && other.adapterId.HighPart == mode->adapterId.HighPart)
+                return UINT32(i);
+        }
+        to.modes.push_back(*mode);
+        return UINT32(to.modes.size() - 1);
+    };
+    path.sourceInfo.sourceModeInfoIdx = copyMode(path.sourceInfo.sourceModeInfoIdx, DISPLAYCONFIG_PATH_SOURCE_MODE_IDX_INVALID);
+    path.targetInfo.targetModeInfoIdx = copyMode(path.targetInfo.targetModeInfoIdx, DISPLAYCONFIG_PATH_TARGET_MODE_IDX_INVALID);
+    path.targetInfo.desktopModeInfoIdx = copyMode(path.targetInfo.desktopModeInfoIdx, DISPLAYCONFIG_PATH_DESKTOP_IMAGE_IDX_INVALID);
+    to.paths.push_back(path);
+}
+
+LONG apply(Layout &layout, UINT32 flags)
+{
+    return SetDisplayConfig(UINT32(layout.paths.size()), layout.paths.data(), UINT32(layout.modes.size()), layout.modes.data(),
+                            SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_VIRTUAL_MODE_AWARE | flags);
+}
+
 // Makes that display the main one, in that size. The others go off, or to its right. Nothing is
 // saved: that way Windows still knows how the displays were, and goes back to it on its own.
 LONG arrange(const Identity &display, const ViewRequest &view, bool allowChanges)
@@ -262,44 +292,45 @@ LONG arrange(const Identity &display, const ViewRequest &view, bool allowChanges
     if (!connected.own)
         return ERROR_NOT_FOUND;
 
-    Layout wanted;
+    Layout wanted; // the display's own path is the first
+    wanted.paths.resize(1);
+    wanted.modes.resize(1);
     if (view.mode == ViewMode::FitBeside && connected.others) {
-        Layout active;
-        const auto queryOthers = [&] {
-            if (!query(QDC_ONLY_ACTIVE_PATHS, active))
-                return false;
-            active.paths.erase(std::remove_if(active.paths.begin(), active.paths.end(), isOurs), active.paths.end());
-            return !active.paths.empty();
+        const auto addOthers = [&] {
+            Layout active;
+            if (query(QDC_ONLY_ACTIVE_PATHS, active)) {
+                for (const DISPLAYCONFIG_PATH_INFO &path : active.paths) {
+                    if (!isOurs(path))
+                        copyPath(active, path, wanted);
+                }
+            }
+            return wanted.paths.size() > 1;
         };
-        if (!queryOthers()) { // they were off
+        if (!addOthers()) { // they were off
             const LONG result = SetDisplayConfig(0, nullptr, 0, nullptr, SDC_APPLY | SDC_TOPOLOGY_EXTEND);
             if (result != ERROR_SUCCESS)
                 return result;
             connected = connectedDisplays(display);
-            if (!connected.own || !queryOthers())
+            if (!connected.own || !addOthers())
                 return ERROR_NOT_FOUND;
         }
         LONG left = LONG_MAX, top = LONG_MAX;
-        for (const DISPLAYCONFIG_PATH_INFO &path : active.paths) {
-            if (const DISPLAYCONFIG_MODE_INFO *source = modeAt(active, path.sourceInfo.sourceModeInfoIdx)) {
-                left = std::min(left, source->sourceMode.position.x);
-                top = std::min(top, source->sourceMode.position.y);
+        for (size_t i = 1; i < wanted.modes.size(); ++i) {
+            if (wanted.modes[i].infoType == DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE) {
+                left = std::min(left, wanted.modes[i].sourceMode.position.x);
+                top = std::min(top, wanted.modes[i].sourceMode.position.y);
             }
         }
-        std::vector<bool> moved(active.modes.size()); // two displays can show the same picture
-        for (const DISPLAYCONFIG_PATH_INFO &path : active.paths) {
-            const UINT32 index = path.sourceInfo.sourceModeInfoIdx;
-            if (index < active.modes.size() && !moved[index]) {
-                POINTL &position = active.modes[index].sourceMode.position;
-                position.x += view.width - left;
-                position.y -= top;
-                moved[index] = true;
+        for (size_t i = 1; i < wanted.modes.size(); ++i) {
+            if (wanted.modes[i].infoType == DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE) {
+                wanted.modes[i].sourceMode.position.x += view.width - left;
+                wanted.modes[i].sourceMode.position.y -= top;
             }
         }
-        wanted = active;
     }
 
-    DISPLAYCONFIG_MODE_INFO mode = {};
+    DISPLAYCONFIG_MODE_INFO &mode = wanted.modes[0];
+    mode = {};
     mode.infoType = DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE;
     mode.id = connected.own->sourceInfo.id;
     mode.adapterId = connected.own->sourceInfo.adapterId;
@@ -307,23 +338,49 @@ LONG arrange(const Identity &display, const ViewRequest &view, bool allowChanges
     mode.sourceMode.height = UINT32(view.height);
     mode.sourceMode.pixelFormat = DISPLAYCONFIG_PIXELFORMAT_32BPP;
 
-    DISPLAYCONFIG_PATH_INFO path = *connected.own;
+    DISPLAYCONFIG_PATH_INFO &path = wanted.paths[0];
+    path = *connected.own;
     path.flags |= DISPLAYCONFIG_PATH_ACTIVE;
     path.sourceInfo.cloneGroupId = DISPLAYCONFIG_PATH_CLONE_GROUP_INVALID;
-    path.sourceInfo.sourceModeInfoIdx = UINT32(wanted.modes.size());
+    path.sourceInfo.sourceModeInfoIdx = 0;
     // Windows finds the signal that goes with the size and the rate.
     path.targetInfo.desktopModeInfoIdx = DISPLAYCONFIG_PATH_DESKTOP_IMAGE_IDX_INVALID;
     path.targetInfo.targetModeInfoIdx = DISPLAYCONFIG_PATH_TARGET_MODE_IDX_INVALID;
     path.targetInfo.refreshRate = { view.refresh, 1 };
-    path.targetInfo.scanLineOrdering = DISPLAYCONFIG_SCANLINE_ORDERING_UNSPECIFIED;
+    path.targetInfo.scanLineOrdering = DISPLAYCONFIG_SCANLINE_ORDERING_PROGRESSIVE; // a rate is not valid without
     path.targetInfo.rotation = DISPLAYCONFIG_ROTATION_IDENTITY;
     path.targetInfo.scaling = DISPLAYCONFIG_SCALING_PREFERRED;
-    wanted.modes.push_back(mode);
-    wanted.paths.insert(wanted.paths.begin(), path);
 
-    const UINT32 flags = SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_VIRTUAL_MODE_AWARE
-        | (allowChanges ? SDC_ALLOW_CHANGES : 0);
-    return SetDisplayConfig(UINT32(wanted.paths.size()), wanted.paths.data(), UINT32(wanted.modes.size()), wanted.modes.data(), flags);
+    const LONG result = apply(wanted, SDC_APPLY | (allowChanges ? SDC_ALLOW_CHANGES : 0));
+    if (result == ERROR_INVALID_PARAMETER) { // TEMPORARY: which part of it is invalid?
+        const auto probe = [&](const char *what, UINT32 flags, const std::function<void(Layout &)> &change) {
+            Layout other = wanted;
+            change(other);
+            qWarning() << "  probe" << what << "->" << apply(other, SDC_VALIDATE | flags) << "with changes" << apply(other, SDC_VALIDATE | SDC_ALLOW_CHANGES | flags);
+        };
+        qWarning() << "  own path: flags" << Qt::hex << connected.own->flags << "source" << connected.own->sourceInfo.id << connected.own->sourceInfo.modeInfoIdx
+                   << "target" << connected.own->targetInfo.modeInfoIdx << "scaling" << connected.own->targetInfo.scaling << "rotation"
+                   << connected.own->targetInfo.rotation << "tech" << connected.own->targetInfo.outputTechnology << "paths" << wanted.paths.size() << "modes" << wanted.modes.size();
+        probe("as it is", 0, [](Layout &) {});
+        probe("any rate", 0, [](Layout &l) { l.paths[0].targetInfo.refreshRate = { 0, 0 }; l.paths[0].targetInfo.scanLineOrdering = DISPLAYCONFIG_SCANLINE_ORDERING_UNSPECIFIED; });
+        probe("scaling identity", 0, [](Layout &l) { l.paths[0].targetInfo.scaling = DISPLAYCONFIG_SCALING_IDENTITY; });
+        probe("scaling as found", 0, [&](Layout &l) { l.paths[0].targetInfo.scaling = connected.own->targetInfo.scaling; });
+        probe("clone group 0", 0, [](Layout &l) { l.paths[0].sourceInfo.cloneGroupId = 0; });
+        probe("only ours", 0, [](Layout &l) { l.paths.resize(1); l.modes.resize(1); });
+        probe("only ours, any rate", 0, [](Layout &l) { l.paths.resize(1); l.modes.resize(1); l.paths[0].targetInfo.refreshRate = { 0, 0 }; l.paths[0].targetInfo.scanLineOrdering = DISPLAYCONFIG_SCANLINE_ORDERING_UNSPECIFIED; });
+        probe("saved", SDC_SAVE_TO_DATABASE, [](Layout &) {});
+        Layout active;
+        if (query(QDC_ONLY_ACTIVE_PATHS, active)) {
+            qWarning() << "  probe the present layout ->" << apply(active, SDC_VALIDATE);
+            for (DISPLAYCONFIG_PATH_INFO &p : active.paths) {
+                const DISPLAYCONFIG_MODE_INFO *m = modeAt(active, p.sourceInfo.sourceModeInfoIdx);
+                qWarning() << "   " << QString::fromStdWString(nameOf(p)) << (m ? m->sourceMode.width : 0) << (m ? m->sourceMode.height : 0) << "at"
+                           << (m ? m->sourceMode.position.x : -1) << (m ? m->sourceMode.position.y : -1) << "rate" << p.targetInfo.refreshRate.Numerator
+                           << p.targetInfo.refreshRate.Denominator << "scaling" << p.targetInfo.scaling << "order" << p.targetInfo.scanLineOrdering;
+            }
+        }
+    }
+    return result;
 }
 
 // Back to how the user has arranged the displays that are connected now.

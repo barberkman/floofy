@@ -22,8 +22,11 @@ jobs:
       fail-fast: false
       matrix:
         job: [deploy, debug, display]
-    name: ${{ matrix.job }}
-    runs-on: windows-2022
+        os: [windows-2022]
+        include:
+          - { job: display, os: windows-2025 } # the generation of Windows 11 24H2
+    name: ${{ matrix.job }}${{ matrix.os == 'windows-2025' && ' 2025' || '' }}
+    runs-on: ${{ matrix.os }}
     defaults:
       run:
         shell: bash
@@ -76,6 +79,7 @@ jobs:
       # This machine runs in test mode and has no graphics card, so a pass here is not the last word.
       - name: Check the virtual display
         if: matrix.job == 'display'
+        timeout-minutes: 4
         shell: pwsh
         run: |
           $env:PATH = "$env:QT_ROOT_DIR\bin;$env:PATH"

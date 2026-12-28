@@ -124,7 +124,8 @@ bool canCapture(const QSize &size)
     return false;
 }
 
-void show(VirtualDisplay &display, const ViewRequest &view, int others)
+// False when it could not be shown at all.
+bool show(VirtualDisplay &display, const ViewRequest &view, int others)
 {
     qint64 took = 0;
     const QString name = QString("%1x%2 at %3 Hz and %4 %, others %5").arg(view.width).arg(view.height).arg(view.refresh)
@@ -132,7 +133,7 @@ void show(VirtualDisplay &display, const ViewRequest &view, int others)
     const quint8 status = change(display, [&] { display.show(view); }, &took);
     report(status == DisplayStatus::On, QString("%1: %2 ms").arg(name).arg(took));
     if (status != DisplayStatus::On)
-        return;
+        return false;
     if (took > kTooSlowMs)
         std::printf("      slower than %d ms\n", kTooSlowMs);
     const QSize size(view.width, view.height);
@@ -143,6 +144,7 @@ void show(VirtualDisplay &display, const ViewRequest &view, int others)
         report(Screens::monitors().size() == others + 1, "  the others are on");
     report(mainScale() == view.scale, QString("  the scale is %1 %").arg(mainScale()));
     report(canCapture(size), "  it can be captured");
+    return true;
 }
 
 } // namespace
@@ -170,7 +172,8 @@ int main(int argc, char *argv[])
     }
     {
         VirtualDisplay display;
-        show(display, { ViewMode::FitBeside, 1320, 1062, 100, 60 }, others);
+        if (!show(display, { ViewMode::FitBeside, 1320, 1062, 100, 60 }, others))
+            return 1; // the rest would only take long
         show(display, { ViewMode::FitBeside, 1458, 1062, 100, 60 }, others); // the sidebar was collapsed
         show(display, { ViewMode::FitBeside, 1458, 1062, 150, 60 }, others);
         show(display, { ViewMode::FitAlone, 1458, 1062, 100, 60 }, others);
