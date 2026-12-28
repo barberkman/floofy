@@ -29,7 +29,8 @@ enum class ConnectError {
     NoAnswer,        // nothing answered at that address and port in time
     Refused,         // the PC answered, but nothing listens on the port
     KeyMismatch,
-    VersionMismatch,
+    SlaveOlder,      // the slave runs an older version of Floofy that this one cannot talk to
+    SlaveNewer,      // this PC does
     Lost,            // was connected, then the connection dropped or went silent
 };
 

@@ -64,6 +64,9 @@ public:
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
 
+    // What to do about two versions that cannot talk to each other; empty for other errors.
+    static QString versionAdvice(floofy::ConnectError error);
+
     int count() const { return int(m_entries.size()); }
     int connectedCount() const;
     const QList<SlaveEntry> &entries() const { return m_entries; }

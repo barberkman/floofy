@@ -75,7 +75,8 @@ void MasterSession::connectNow()
         connect(m_link, &Link::received, this, &MasterSession::onMessage);
         connect(m_link, &Link::failed, this, [this](Link::Error error) {
             drop(error == Link::KeyMismatch ? ConnectError::KeyMismatch
-                 : error == Link::VersionMismatch ? ConnectError::VersionMismatch
+                 : error == Link::PeerOlder ? ConnectError::SlaveOlder
+                 : error == Link::PeerNewer ? ConnectError::SlaveNewer
                  : isConnected() ? ConnectError::Lost
                  : ConnectError::NoAnswer);
         });

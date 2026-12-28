@@ -141,6 +141,28 @@ Item {
                         text: qsTr("Its own screen size")
                         onTriggered: modeMenu.pick(RemoteScreen.OwnScreen)
                     }
+                    DsMenuSeparator {
+                        visible: modeNote.visible
+                    }
+                    // Why the first two cannot be picked. It wraps to the width of the entries.
+                    Item {
+                        id: modeNote
+
+                        visible: screen.displayStatus === RemoteScreen.DisplayNotInstalled
+                        height: visible ? noteText.implicitHeight + Theme.space.xs + Theme.space.sm : 0
+
+                        DsText {
+                            id: noteText
+
+                            x: Theme.space.md
+                            y: Theme.space.xs
+                            width: parent.width - Theme.space.md * 2
+                            text: qsTr("To fit the window, turn on \u201cVirtual display\u201d in Floofy's settings on %1.").arg(page.slaveName)
+                            variant: "caption"
+                            color: Theme.color.textMuted
+                            wrapMode: Text.WordWrap
+                        }
+                    }
                 }
                 T.ButtonGroup {
                     id: modeGroup

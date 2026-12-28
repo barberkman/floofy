@@ -46,8 +46,9 @@ QString testMessage(const TestResult &result, const QString &address, int port)
         return AppController::tr("%1 answered, but nothing listens on port %2. Is Floofy running as Slave there?").arg(address).arg(port);
     case ConnectError::KeyMismatch:
         return AppController::tr("The key does not match the one set on the slave.");
-    case ConnectError::VersionMismatch:
-        return AppController::tr("The slave runs a different version of Floofy.");
+    case ConnectError::SlaveOlder:
+    case ConnectError::SlaveNewer:
+        return SlaveListModel::versionAdvice(result.error);
     case ConnectError::Lost:
         return AppController::tr("The connection dropped during the test.");
     }

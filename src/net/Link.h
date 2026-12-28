@@ -17,7 +17,8 @@ class Link : public QObject
     Q_OBJECT
 
 public:
-    enum Error { Disconnected, KeyMismatch, VersionMismatch, ProtocolError };
+    // PeerOlder, PeerNewer: than this program, in the version of the protocol.
+    enum Error { Disconnected, KeyMismatch, PeerOlder, PeerNewer, ProtocolError };
 
     // Takes over the socket. client: this side opened the connection and says which channel
     // it is; the accepting side learns the channel during the handshake.

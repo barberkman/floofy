@@ -95,7 +95,7 @@ void Link::process()
         if (!m_handshake.startsWith(kMagic))
             return fail(ProtocolError);
         if (quint8(m_handshake[4]) != kProtocolVersion)
-            return fail(VersionMismatch);
+            return fail(quint8(m_handshake[4]) < kProtocolVersion ? PeerOlder : PeerNewer);
         if (!m_client)
             m_channel = Channel(quint8(m_handshake[5]));
         if (!m_secure.setPeerPublicKey(m_handshake.mid(6, SecureChannel::kPublicKeySize)))
@@ -141,7 +141,7 @@ void Link::fail(Error error)
     if (m_state == Closed)
         return;
     m_state = Closed;
-    if (error == KeyMismatch) {
+    if (error == KeyMismatch || error == PeerOlder || error == PeerNewer) {
         // Close politely, so what we already sent still arrives and the peer can see the
         // mismatch for itself instead of a bare connection reset.
         m_socket->disconnectFromHost();

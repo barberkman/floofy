@@ -12,7 +12,8 @@ QString errorText(ConnectError error)
     case ConnectError::NoAnswer: return SlaveListModel::tr("No answer");
     case ConnectError::Refused: return SlaveListModel::tr("Not listening");
     case ConnectError::KeyMismatch: return SlaveListModel::tr("Wrong key");
-    case ConnectError::VersionMismatch: return SlaveListModel::tr("Different version");
+    case ConnectError::SlaveOlder:
+    case ConnectError::SlaveNewer: return SlaveListModel::tr("Different version");
     case ConnectError::Lost: return SlaveListModel::tr("Connection lost");
     }
     return QString();
@@ -46,6 +47,8 @@ QString statusTone(const SlaveStatus &status)
 
 QString detailText(const SlaveStatus &status)
 {
+    if (status.state == SlaveStatus::Connecting)
+        return SlaveListModel::versionAdvice(status.error);
     if (status.state != SlaveStatus::Connected)
         return QString();
     if (!status.udpOk)
@@ -58,6 +61,18 @@ QString detailText(const SlaveStatus &status)
 }
 
 } // namespace
+
+// A copied folder is not enough in two cases that are easy to miss: the service runs a copy of its
+// own, and starting Floofy while the old one is in the tray only brings up that one.
+QString SlaveListModel::versionAdvice(ConnectError error)
+{
+    if (error == ConnectError::SlaveOlder)
+        return tr("An older Floofy runs on that PC. Update it there, quit it from the tray and start it again. "
+                  "If its settings then show an Update button for the service, click that too.");
+    if (error == ConnectError::SlaveNewer)
+        return tr("This PC runs an older Floofy than that one. Update it here, quit it from the tray and start it again.");
+    return QString();
+}
 
 int SlaveListModel::rowCount(const QModelIndex &parent) const
 {

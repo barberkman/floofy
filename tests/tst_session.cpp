@@ -173,6 +173,12 @@ struct View
     }
 };
 
+// The first thing either side sends, from a Floofy with that version; see Link::start().
+QByteArray preface(int version)
+{
+    return QByteArray("FLFY") + char(version) + char(Channel::Control) + QByteArray(SecureChannel::kPublicKeySize, 'k');
+}
+
 QByteArray fileDigest(const QString &path)
 {
     QFile file(path);
@@ -447,6 +453,53 @@ private slots:
         master.hub.test(3, gone);
         QTRY_COMPARE_WITH_TIMEOUT(master.tests.size(), 3, 8000);
         QVERIFY(master.tests[2].error == ConnectError::Refused || master.tests[2].error == ConnectError::NoAnswer);
+    }
+
+    // Whoever connects with another version is told which one runs here, before the connection ends.
+    void aDifferentVersionIsAnsweredWithOurs()
+    {
+        Slave slave(m_key);
+        for (int attempt = 0; attempt < 20; ++attempt) {
+            QTcpSocket old;
+            old.connectToHost("127.0.0.1", slave.session.port());
+            // Without the event loop, so that all of it is there already when the slave first looks.
+            QVERIFY(old.waitForConnected());
+            old.write(preface(kProtocolVersion - 1));
+            QVERIFY(old.waitForBytesWritten());
+            QTRY_COMPARE(old.state(), QAbstractSocket::UnconnectedState);
+            const QByteArray answer = old.readAll();
+            QVERIFY2(answer.size() >= 5, qPrintable(QString("attempt %1: %2 bytes").arg(attempt).arg(answer.size())));
+            QCOMPARE(quint8(answer[4]), kProtocolVersion);
+        }
+    }
+
+    void theMasterLearnsWhichVersionIsOlder_data()
+    {
+        QTest::addColumn<int>("version");
+        QTest::addColumn<ConnectError>("error");
+        QTest::newRow("older slave") << kProtocolVersion - 1 << ConnectError::SlaveOlder;
+        QTest::newRow("newer slave") << kProtocolVersion + 1 << ConnectError::SlaveNewer;
+    }
+    void theMasterLearnsWhichVersionIsOlder()
+    {
+        QFETCH(int, version);
+        QFETCH(ConnectError, error);
+        QTcpServer other;
+        QVERIFY(other.listen(QHostAddress::LocalHost));
+        connect(&other, &QTcpServer::newConnection, this, [&] {
+            while (QTcpSocket *socket = other.nextPendingConnection()) {
+                socket->write(preface(version));
+                socket->disconnectFromHost();
+            }
+        });
+        const SlaveConfig config{ 1, "127.0.0.1", other.serverPort(), m_key };
+        Master master;
+        master.hub.setSlaves({ config });
+        QTRY_COMPARE(master.status[1].error, error);
+        QCOMPARE(master.status[1].state, SlaveStatus::Connecting); // it may be updated any time
+        master.hub.test(1, config);
+        QTRY_COMPARE(master.tests.size(), 1);
+        QCOMPARE(master.tests[0].error, error);
     }
 
     void aTestDoesNotDisturbTheLiveConnection()
