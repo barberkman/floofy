@@ -99,6 +99,21 @@ jobs:
           arch: win64_msvc2019_64
           cache: true
 
+      # libsodium as vcpkg built it, so that it need not download the tools and sources for that every
+      # time. The version of the runner is part of the name, as another compiler builds it anew.
+      - name: Name the vcpkg cache
+        id: vcpkg
+        if: steps.version.outputs.skip == 'false'
+        run: echo "key=vcpkg-windows-2022-$ImageVersion" >> "$GITHUB_OUTPUT"
+
+      - name: Keep what vcpkg built
+        if: steps.version.outputs.skip == 'false'
+        uses: actions/cache@v4
+        with:
+          path: ~/AppData/Local/vcpkg/archives
+          key: ${{ steps.vcpkg.outputs.key }}-${{ hashFiles('floofy/vcpkg.json') }}
+          restore-keys: vcpkg-windows-2022-
+
       # The preset asks for Visual Studio 2019, which the runner does not have.
       - name: Build
         if: steps.version.outputs.skip == 'false'
@@ -106,7 +121,13 @@ jobs:
           set -euo pipefail
           export QTDIR="$QT_ROOT_DIR"
           export VCPKG_ROOT="$VCPKG_INSTALLATION_ROOT"
-          cmake --preset windows -G "Visual Studio 17 2022"
+          # Again when a download fails: GitHub itself is not always there.
+          for wait in 20 60 0; do
+            cmake --preset windows -G "Visual Studio 17 2022" && break
+            if [ $wait = 0 ]; then exit 1; fi
+            echo "::warning::The build could not be set up; trying again in $wait seconds."
+            sleep $wait
+          done
           cmake --build --preset deploy
 
       # Without Qt on the PATH, as on a PC where it is not installed.

@@ -50,6 +50,19 @@ jobs:
           arch: win64_msvc2019_64
           cache: true
 
+      # libsodium as vcpkg built it, so that it need not download the tools and sources for that every
+      # time. The version of the runner is part of the name, as another compiler builds it anew.
+      - name: Name the vcpkg cache
+        id: vcpkg
+        run: echo "key=vcpkg-${{ matrix.os }}-$ImageVersion" >> "$GITHUB_OUTPUT"
+
+      - name: Keep what vcpkg built
+        uses: actions/cache@v4
+        with:
+          path: ~/AppData/Local/vcpkg/archives
+          key: ${{ steps.vcpkg.outputs.key }}-${{ hashFiles('floofy/vcpkg.json') }}
+          restore-keys: vcpkg-${{ matrix.os }}-
+
       # The preset asks for Visual Studio 2019, which the runners do not have.
       - name: Build
         env:
@@ -58,7 +71,13 @@ jobs:
           set -euo pipefail
           export QTDIR="$QT_ROOT_DIR"
           export VCPKG_ROOT="$VCPKG_INSTALLATION_ROOT"
-          cmake --preset windows -G "$GENERATOR"
+          # Again when a download fails: GitHub itself is not always there.
+          for wait in 20 60 0; do
+            cmake --preset windows -G "$GENERATOR" && break
+            if [ $wait = 0 ]; then exit 1; fi
+            echo "::warning::The build could not be set up; trying again in $wait seconds."
+            sleep $wait
+          done
           case ${{ matrix.job }} in
             deploy) cmake --build --preset deploy -- -m
                     ls -l build/deploy/Floofy/display/FloofyDisplay.{inf,cat,cer,dll} ;;
