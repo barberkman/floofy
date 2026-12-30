@@ -180,7 +180,7 @@ jobs:
 
   # Without a certificate, and without what needs the user's permission: input and the screen.
   mac:
-    runs-on: macos-15
+    runs-on: macos-26
     defaults:
       run:
         working-directory: floofy
@@ -206,7 +206,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/vcpkg/archives
-          key: vcpkg-macos-15-${{ hashFiles('floofy/vcpkg.json', 'floofy/cmake/triplets/*') }}
+          key: vcpkg-macos-26-${{ hashFiles('floofy/vcpkg.json', 'floofy/cmake/triplets/*') }}
 
       # What vcpkg builds libsodium with.
       - name: Get the tools
