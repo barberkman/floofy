@@ -11,6 +11,10 @@ DsDialog {
     property int slaveId: 0 // 0 while adding
     property string testMessage
     property bool testOk: false
+    // What there is to choose from, as numbers of Connection in SlaveListModel.h. A Mac cannot switch
+    // the input of a monitor.
+    readonly property var connections: Qt.platform.os === "osx" ? [0, 2] : [0, 1, 2]
+    readonly property int connection: connections[connectionBox.currentIndex] ?? 0
     readonly property bool valid: nameField.text.trim().length > 0 && addressField.text.trim().length > 0
                                   && portField.acceptableInput && keyField.text.length > 0
 
@@ -21,7 +25,7 @@ DsDialog {
         addressField.text = details.address ?? ""
         portField.text = details.port ?? "47600"
         keyField.text = details.key ?? ""
-        connectionBox.currentIndex = details.connection ?? 0
+        connectionBox.currentIndex = Math.max(0, connections.indexOf(details.connection ?? 0))
         inputBox.currentIndex = inputBox.indexOfValue(details.monitorInput ?? 17)
         viewBox.currentIndex = details.viewMode ?? 0
         testMessage = ""
@@ -35,7 +39,7 @@ DsDialog {
     acceptEnabled: valid
     onOpened: nameField.forceActiveFocus()
     onAccepted: App.saveSlave(slaveId, nameField.text, addressField.text, parseInt(portField.text), keyField.text,
-                              connectionBox.currentIndex, inputBox.currentValue, viewBox.currentIndex)
+                              connection, inputBox.currentValue, viewBox.currentIndex)
 
     Connections {
         target: App
@@ -104,20 +108,22 @@ DsDialog {
                 qsTr("Stands next to this PC. The cursor crosses over at the edge."),
                 qsTr("Is this PC's main display, plugged into another input. A shortcut switches."),
                 qsTr("Is shown here in Floofy, with an entry in the sidebar.")
-            ][connectionBox.currentIndex]
+            ][dialog.connection]
 
             DsSegmentedControl {
                 id: connectionBox
 
                 // In the order of Connection in SlaveListModel.h.
-                model: [qsTr("Beside this PC"), qsTr("Monitor switch"), qsTr("Remote desktop")]
+                readonly property var names: [qsTr("Beside this PC"), qsTr("Monitor switch"), qsTr("Remote desktop")]
+
+                model: dialog.connections.map(connection => names[connection])
                 Accessible.name: qsTr("Its screen")
             }
         }
 
         DsFormField {
             Layout.fillWidth: true
-            visible: connectionBox.currentIndex === 1
+            visible: dialog.connection === 1
             label: qsTr("The slave's input on the monitor")
 
             DsComboBox {
@@ -136,10 +142,10 @@ DsDialog {
 
         DsFormField {
             Layout.fillWidth: true
-            visible: connectionBox.currentIndex === 2
+            visible: dialog.connection === 2
             label: qsTr("When it is shown")
             helperText: viewBox.currentIndex === 2 ? qsTr("The picture is scaled to fit the window.")
-                      : qsTr("Needs \u201cVirtual display\u201d turned on in Floofy's settings there.")
+                      : qsTr("On a Windows PC, needs \u201cVirtual display\u201d turned on in Floofy's settings there.")
 
             DsComboBox {
                 id: viewBox

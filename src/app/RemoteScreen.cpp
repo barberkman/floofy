@@ -295,8 +295,16 @@ void RemoteScreen::setCursorShape(bool visible, const QImage &image, const QPoin
         setCursor(Qt::BlankCursor);
     else if (image.isNull())
         setCursor(Qt::ArrowCursor);
-    else
-        setCursor(QCursor(QPixmap::fromImage(image), hotSpot.x(), hotSpot.y()));
+    else {
+        QPixmap pixmap = QPixmap::fromImage(image);
+        QPointF spot = hotSpot;
+#ifdef Q_OS_MACOS // it takes the size in points
+        const qreal ratio = window() ? window()->effectiveDevicePixelRatio() : 1;
+        pixmap.setDevicePixelRatio(ratio);
+        spot /= ratio;
+#endif
+        setCursor(QCursor(pixmap, qRound(spot.x()), qRound(spot.y())));
+    }
 }
 
 // Where the picture goes: in the middle, on whole pixels so it stays sharp. See pictureSizeIn().

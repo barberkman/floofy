@@ -15,10 +15,12 @@ Tray::Tray(QWindow *window, QObject *parent)
     m_menu.addAction(tr("Quit"), qApp, &QCoreApplication::quit);
 
     m_tray.setContextMenu(&m_menu);
+#ifndef Q_OS_MACOS // there, a click opens the menu
     connect(&m_tray, &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason reason) {
         if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick)
             showWindow();
     });
+#endif
     connect(&m_tray, &QSystemTrayIcon::messageClicked, this, [this] {
         showWindow();
         if (m_updateShown)
@@ -79,7 +81,11 @@ QIcon Tray::icon(State state)
         painter.setPen(Qt::NoPen);
         painter.setBrush(colors[state]);
         painter.drawRoundedRect(QRectF(0.5, 0.5, size - 1, size - 1), size * 0.25, size * 0.25);
+#ifdef Q_OS_MACOS
+        QFont font;
+#else
         QFont font("Segoe UI");
+#endif
         font.setBold(true);
         font.setPixelSize(int(size * 0.72));
         painter.setFont(font);

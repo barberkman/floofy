@@ -1,5 +1,7 @@
 #pragma once
 
+#include "platform/ClipboardWatcher.h"
+
 #include <QImage>
 #include <QObject>
 #include <QString>
@@ -23,4 +25,6 @@ signals:
 
 private:
     void onChanged();
+
+    ClipboardWatcher m_watcher;
 };

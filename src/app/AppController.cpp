@@ -8,6 +8,7 @@
 #include "platform/InputCapture.h"
 #include "platform/InputInjector.h"
 #include "platform/MonitorInput.h"
+#include "platform/Permissions.h"
 #include "platform/ScreenShare.h"
 #include "platform/Screens.h"
 #include "platform/VirtualDisplay.h"
@@ -104,6 +105,10 @@ AppController::AppController(const QString &dataDir, const QString &profile, QOb
     m_screenTimer.setSingleShot(true);
     m_screenTimer.setInterval(2000);
     connect(&m_screenTimer, &QTimer::timeout, this, &AppController::refreshScreens);
+
+    m_permissionTimer.setInterval(2000);
+    connect(&m_permissionTimer, &QTimer::timeout, this, &AppController::refreshPermissions);
+    refreshPermissions();
 
     // Monitors can be plugged in, removed or rearranged while the app runs.
     m_monitors = Screens::monitors();
@@ -628,8 +633,33 @@ bool AppController::startsWithWindows() const
 void AppController::setStartsWithWindows(bool on)
 {
     if (!Autostart::set(m_profile, on))
-        emit notify(tr("Windows did not take the change."), "danger");
+        emit notify(tr("The change could not be made."), "danger");
     emit startsWithWindowsChanged();
+}
+
+void AppController::refreshPermissions()
+{
+    const bool input = Permissions::has(Permissions::Input);
+    const bool screen = Permissions::has(Permissions::Screen);
+    if (input && screen)
+        m_permissionTimer.stop();
+    else if (!m_permissionTimer.isActive())
+        m_permissionTimer.start();
+    if (input == m_inputAllowed && screen == m_screenAllowed)
+        return;
+    m_inputAllowed = input;
+    m_screenAllowed = screen;
+    emit permissionsChanged();
+}
+
+void AppController::allowInput()
+{
+    Permissions::request(Permissions::Input);
+}
+
+void AppController::allowScreen()
+{
+    Permissions::request(Permissions::Screen);
 }
 
 void AppController::setSharing(bool sharing)

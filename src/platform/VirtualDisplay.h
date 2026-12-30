@@ -11,11 +11,12 @@
 #include <thread>
 
 // A display without a monitor, in the size the master wants, that is this PC's main display while
-// it is shown. Floofy's own driver makes it, see driver/README.md. Windows takes everything back by
-// itself once the display is gone, and the driver removes it when this process ends.
+// it is shown. On Windows, Floofy's own driver makes it, see windows/driver/README.md; macOS can do it
+// by itself. The system takes everything back once the display is gone, which it is at the latest when
+// this process ends.
 //
-// Changing displays takes up to a few seconds, so it happens on a thread of its own. That thread
-// also gives the sign of life the driver waits for.
+// Changing displays takes up to a few seconds, so it happens on a thread of its own. On Windows, that
+// thread also gives the sign of life the driver waits for.
 class VirtualDisplay : public QObject
 {
     Q_OBJECT

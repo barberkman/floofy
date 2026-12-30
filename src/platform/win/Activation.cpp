@@ -11,4 +11,12 @@ void allowOtherProcessToFront()
     AllowSetForegroundWindow(ASFW_ANY);
 }
 
+void whenOpenedAgain(std::function<void()>)
+{
+}
+
+void keepResponsive()
+{
+}
+
 } // namespace Activation

@@ -73,6 +73,10 @@ class AppController : public QObject
     Q_PROPERTY(bool updateByHand READ updateByHand NOTIFY updatesChanged)
     Q_PROPERTY(bool startsWithWindows READ startsWithWindows WRITE setStartsWithWindows NOTIFY startsWithWindowsChanged)
 
+    // Whether macOS lets Floofy see and make input, and capture the screen; see Permissions.h.
+    Q_PROPERTY(bool inputAllowed READ inputAllowed NOTIFY permissionsChanged)
+    Q_PROPERTY(bool screenAllowed READ screenAllowed NOTIFY permissionsChanged)
+
     // Master
     Q_PROPERTY(SlaveListModel *slaves READ slaves CONSTANT)
     Q_PROPERTY(bool sharing READ sharing WRITE setSharing NOTIFY sharingChanged)
@@ -135,6 +139,12 @@ public:
     Q_INVOKABLE void installUpdate(); // or opens its page, see updateByHand
     bool startsWithWindows() const;
     void setStartsWithWindows(bool on);
+
+    bool inputAllowed() const { return m_inputAllowed; }
+    bool screenAllowed() const { return m_screenAllowed; }
+    // Have the system ask the user, or show where to allow it.
+    Q_INVOKABLE void allowInput();
+    Q_INVOKABLE void allowScreen();
 
     TransferModel *transfers() { return &m_transfers; }
     QVariantList fileTargets() const;
@@ -253,6 +263,7 @@ signals:
     void updatesChanged();
     void updateAnnounced(const QString &text); // found without a click
     void startsWithWindowsChanged();
+    void permissionsChanged();
     void remoteDesktopsChanged(const QList<QPair<int, QString>> &slaves); // id and name
 
 private:
@@ -278,6 +289,7 @@ private:
     void refreshLocalAddresses();
     floofy::SecretKey keyFor(const QString &passphrase);
     void setViewed(bool viewed);
+    void refreshPermissions();
 
     const QString m_profile;
     QSettings m_settings;
@@ -286,6 +298,9 @@ private:
     Role m_role = Unset;
     QString m_receiveFolder;
     bool m_sidebarCollapsed = false;
+    bool m_inputAllowed = false;
+    bool m_screenAllowed = false;
+    QTimer m_permissionTimer; // while something is not allowed: nobody tells when it is
 
     QThread m_netThread;
     QThread m_bulkThread;

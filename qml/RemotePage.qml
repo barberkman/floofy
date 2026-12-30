@@ -244,11 +244,11 @@ Item {
             text: {
                 switch (screen.status) {
                 case RemoteScreen.Protected:
-                    return qsTr("%1 shows a UAC prompt or its lock screen. To see and use those from here, turn on \u201cPrograms that run as administrator\u201d in Floofy's settings on %1.").arg(page.slaveName)
+                    return qsTr("%1 shows its lock screen or a UAC prompt. If it is a Windows PC, you can see and use those from here: turn on \u201cPrograms that run as administrator\u201d in Floofy's settings there.").arg(page.slaveName)
                 case RemoteScreen.NoDisplay:
                     return qsTr("%1 has no display that is on, so there is nothing to show.").arg(page.slaveName)
                 case RemoteScreen.Failed:
-                    return qsTr("The screen of %1 cannot be shown: Windows cannot capture it, or the video cannot be encoded or decoded.").arg(page.slaveName)
+                    return qsTr("The screen of %1 cannot be shown: it cannot be captured, or the video cannot be encoded or decoded. If it is a Mac, allow \u201cScreen Recording\u201d for Floofy there.").arg(page.slaveName)
                 default:
                     return qsTr("Connecting to %1\u2026").arg(page.slaveName)
                 }

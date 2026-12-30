@@ -66,14 +66,14 @@ target_link_libraries(floofy_core
 
 # ---------------------------------------------------------------------------
 # What a slave does with the system on the master's behalf. In Floofy itself, or in the service.
-# Its other half, like that of Floofy, is this system's own: see cmake/Windows.cmake.
+# Its other half, like that of Floofy, is this system's own: see cmake/Windows.cmake and cmake/Mac.cmake.
 # ---------------------------------------------------------------------------
 qt_add_library(floofy_slave STATIC
     src/platform/InputInjector.h
     src/platform/ScreenShare.h src/platform/ScreenShare.cpp
     src/platform/ScreenStreamer.h src/platform/ScreenStreamer.cpp
     src/platform/Screens.h
-    src/platform/VirtualDisplay.h
+    src/platform/VirtualDisplay.h src/platform/VirtualDisplay.cpp
 )
 target_link_libraries(floofy_slave PUBLIC floofy_core)
 
@@ -120,11 +120,13 @@ qt_add_qml_module(Floofy
 target_sources(Floofy PRIVATE
     src/platform/Activation.h
     src/platform/Autostart.h
+    src/platform/ClipboardWatcher.h
     src/platform/FolderWatcher.h
     src/platform/InputCapture.h src/platform/InputCapture.cpp
     src/platform/InputHooks.h
     src/platform/InstallerRun.h
     src/platform/MonitorInput.h
+    src/platform/Permissions.h
     src/platform/RemotePicture.h
     src/platform/ServiceControl.h
 )
@@ -141,6 +143,9 @@ target_link_libraries(Floofy PRIVATE
 # QML test agent: lets Claude Code inspect and drive the running Debug build. Not in Release.
 set(QML_TEST_AGENT_DIR "${CMAKE_SOURCE_DIR}/../qt_test_agent/qml_test_agent" CACHE PATH "QML test agent sources")
 if(EXISTS "${QML_TEST_AGENT_DIR}/QmlTestAgent.cpp")
+    if(NOT TARGET Qt6::GuiPrivate) # a package of its own since Qt 6.10
+        find_package(Qt6 COMPONENTS GuiPrivate REQUIRED)
+    endif()
     add_library(qml_test_agent STATIC
         "${QML_TEST_AGENT_DIR}/QmlTestAgent.cpp"
         "${QML_TEST_AGENT_DIR}/Inspector.cpp"
@@ -157,7 +162,11 @@ endif()
 # ---------------------------------------------------------------------------
 enable_testing()
 function(floofy_add_test test_name)
-    qt_add_executable(${test_name} tests/${test_name}.cpp)
+    set(source tests/${test_name}.cpp)
+    if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${source}")
+        set(source tests/${test_name}.mm)
+    endif()
+    qt_add_executable(${test_name} ${source})
     target_link_libraries(${test_name} PRIVATE floofy_core Qt6::Test)
     add_test(NAME ${test_name} COMMAND ${test_name})
     # The Qt DLLs are not next to the test executables. Without the second variable Qt Test
@@ -185,4 +194,6 @@ endforeach()
 
 if(WIN32)
     include(cmake/Windows.cmake)
+elseif(APPLE)
+    include(cmake/Mac.cmake)
 endif()

@@ -7,7 +7,7 @@
 ClipboardSync::ClipboardSync(QObject *parent)
     : QObject(parent)
 {
-    connect(QGuiApplication::clipboard(), &QClipboard::dataChanged, this, &ClipboardSync::onChanged);
+    connect(&m_watcher, &ClipboardWatcher::changed, this, &ClipboardSync::onChanged);
 }
 
 void ClipboardSync::apply(const QString &text, const QImage &image)
@@ -17,15 +17,12 @@ void ClipboardSync::apply(const QString &text, const QImage &image)
         clipboard->setImage(image);
     else
         clipboard->setText(text);
+    m_watcher.skipOwn(); // it came from another PC; sending it back would loop
 }
 
 void ClipboardSync::onChanged()
 {
-    const QClipboard *clipboard = QGuiApplication::clipboard();
-    // What apply() just put there came from another PC; sending it back would loop.
-    if (clipboard->ownsClipboard())
-        return;
-    const QMimeData *data = clipboard->mimeData();
+    const QMimeData *data = QGuiApplication::clipboard()->mimeData();
     if (!data)
         return;
     // Text first: spreadsheets and editors offer a picture of the text as well.

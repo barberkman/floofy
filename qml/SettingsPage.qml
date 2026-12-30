@@ -10,6 +10,8 @@ DsPage {
     // Something worth a toast happened; tone is a DsToastHost tone.
     signal notify(string text, string tone)
 
+    readonly property bool mac: Qt.platform.os === "osx"
+
     title: qsTr("Settings")
     description: qsTr("Changes apply immediately.")
 
@@ -65,8 +67,8 @@ DsPage {
             }
         }
         DsListItem {
-            text: qsTr("Start with Windows")
-            subtitle: qsTr("Floofy then waits in the tray.")
+            text: page.mac ? qsTr("Start at login") : qsTr("Start with Windows")
+            subtitle: page.mac ? qsTr("Floofy then waits in the menu bar.") : qsTr("Floofy then waits in the tray.")
             separator: true
 
             DsSwitch {
@@ -83,6 +85,38 @@ DsPage {
                 variant: "neutral"
                 text: qsTr("Change")
                 onClicked: App.chooseReceiveFolder()
+            }
+        }
+    }
+
+    // On a Mac only: elsewhere everything is allowed.
+    DsSection {
+        visible: !App.inputAllowed || (App.role === App.Slave && !App.screenAllowed)
+        title: qsTr("Permissions")
+        description: qsTr("macOS lets Floofy do this only after you have allowed it in the System Settings, under Privacy & Security.")
+
+        DsListItem {
+            visible: !App.inputAllowed
+            text: qsTr("Accessibility")
+            subtitle: App.role === App.Slave ? qsTr("Lets the master use this Mac's keyboard and mouse.")
+                                             : qsTr("Lets this Mac's keyboard and mouse control the slaves.")
+            separator: App.role === App.Slave && !App.screenAllowed
+
+            DsButton {
+                size: "sm"
+                text: qsTr("Allow")
+                onClicked: App.allowInput()
+            }
+        }
+        DsListItem {
+            visible: App.role === App.Slave && !App.screenAllowed
+            text: qsTr("Screen Recording")
+            subtitle: qsTr("Lets the master see this Mac's screen. Quit Floofy and open it again afterwards.")
+
+            DsButton {
+                size: "sm"
+                text: qsTr("Allow")
+                onClicked: App.allowScreen()
             }
         }
     }
@@ -261,7 +295,7 @@ DsPage {
     }
 
     DsSection {
-        visible: App.role === App.Slave
+        visible: App.role === App.Slave && !page.mac
         title: qsTr("Programs that run as administrator")
         description: qsTr("Windows keeps the master's input away from Task Manager, an administrator's PowerShell, UAC prompts and the lock screen. A Windows service gets it through.")
 
@@ -300,7 +334,7 @@ DsPage {
     }
 
     DsSection {
-        visible: App.role === App.Slave
+        visible: App.role === App.Slave && !page.mac // macOS needs no driver for it
         title: qsTr("Virtual display")
         description: qsTr("Lets this PC's desktop take the size of the master's window while the master looks at it. Its own monitors come back afterwards.")
 

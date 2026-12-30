@@ -2,6 +2,8 @@
 
 #include "core/Protocol.h"
 
+#include <QSet>
+
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -68,6 +70,20 @@ INPUT keyInput(int scan, int vk, bool down, bool extended)
 
 } // namespace
 
+struct InputInjector::Private
+{
+    QSet<quint32> keysDown; // scan | extended << 16 | vk << 17
+    quint8 buttonsDown = 0;
+};
+
+InputInjector::InputInjector(QObject *parent)
+    : QObject(parent)
+    , d(std::make_unique<Private>())
+{
+}
+
+InputInjector::~InputInjector() = default;
+
 void InputInjector::enter(int x, int y)
 {
     move(x, y);
@@ -85,9 +101,9 @@ void InputInjector::button(int button, bool down, int x, int y)
 {
     const quint8 bit = quint8(1u << (button & 7));
     if (down)
-        m_buttonsDown |= bit;
+        d->buttonsDown |= bit;
     else
-        m_buttonsDown &= ~bit;
+        d->buttonsDown &= ~bit;
     INPUT inputs[2] = { moveInput(x, y), buttonInput(button, down) };
     SendInput(2, inputs, sizeof(INPUT));
 }
@@ -105,25 +121,25 @@ void InputInjector::key(int scan, int vk, bool down, bool extended)
 {
     const quint32 id = quint32(scan) | quint32(extended) << 16 | quint32(vk) << 17;
     if (down)
-        m_keysDown.insert(id);
+        d->keysDown.insert(id);
     else
-        m_keysDown.remove(id);
+        d->keysDown.remove(id);
     INPUT input = keyInput(scan, vk, down, extended);
     SendInput(1, &input, sizeof(INPUT));
 }
 
 void InputInjector::leave()
 {
-    for (quint32 id : std::as_const(m_keysDown)) {
+    for (quint32 id : std::as_const(d->keysDown)) {
         INPUT input = keyInput(int(id & 0xffff), int(id >> 17), false, (id >> 16) & 1);
         SendInput(1, &input, sizeof(INPUT));
     }
-    m_keysDown.clear();
+    d->keysDown.clear();
     for (int button = floofy::Button::Left; button <= floofy::Button::X2; ++button) {
-        if (m_buttonsDown & (1u << button)) {
+        if (d->buttonsDown & (1u << button)) {
             INPUT input = buttonInput(button, false);
             SendInput(1, &input, sizeof(INPUT));
         }
     }
-    m_buttonsDown = 0;
+    d->buttonsDown = 0;
 }

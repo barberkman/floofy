@@ -5,12 +5,17 @@
 //
 //   cmake --build --preset debug --target check_remote
 //   build\Debug\check_remote.exe <port> <key> [picture.png]        (Qt's bin folder on PATH)
+// On a Mac: the preset mac-debug, and build/Debug/check_remote.
 
 #include "net/SlaveSession.h"
 #include "net/ViewServer.h"
 #include "platform/ScreenShare.h"
 #include "platform/Screens.h"
+#ifdef Q_OS_WIN
 #include "platform/win/VideoEncoder.h"
+#else
+#include "platform/mac/VideoEncoder.h"
+#endif
 
 #include <QCoreApplication>
 #include <QImage>
@@ -21,14 +26,86 @@
 
 #include <cstdio>
 
+#ifdef Q_OS_WIN
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#endif
 
 using floofy::SlaveSession;
-using Microsoft::WRL::ComPtr;
 
 namespace {
+
+// The picture as this system's encoder takes it.
+class Picture
+{
+public:
+    explicit Picture(const QImage &image);
+    bool encode(bool keyFrame, QList<VideoEncoder::Frame> &frames);
+
+private:
+    VideoEncoder m_encoder;
+#ifdef Q_OS_WIN
+    Microsoft::WRL::ComPtr<ID3D11Device> m_device;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> m_picture;
+#else
+    CfPtr<CVPixelBufferRef> m_picture;
+#endif
+};
+
+#ifdef Q_OS_WIN
+
+Picture::Picture(const QImage &image)
+{
+    using Microsoft::WRL::ComPtr;
+    const QImage pixels = image.convertToFormat(QImage::Format_RGB32);
+    ComPtr<IDXGIFactory1> factory;
+    ComPtr<IDXGIAdapter> adapter;
+    CreateDXGIFactory1(IID_PPV_ARGS(&factory));
+    factory->EnumAdapters(0, &adapter);
+    m_device = D3D::createDevice(adapter.Get());
+    D3D11_TEXTURE2D_DESC desc = {};
+    desc.Width = UINT(pixels.width());
+    desc.Height = UINT(pixels.height());
+    desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+    desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+    const D3D11_SUBRESOURCE_DATA data = { pixels.constBits(), UINT(pixels.bytesPerLine()), 0 };
+    m_device->CreateTexture2D(&desc, &data, &m_picture);
+    m_encoder.open(m_device.Get(), image.size(), image.size(), 0);
+}
+
+bool Picture::encode(bool keyFrame, QList<VideoEncoder::Frame> &frames)
+{
+    return m_encoder.encode(m_picture.Get(), keyFrame, frames);
+}
+
+#else
+
+// ScreenCaptureKit hands out pictures in the video's format, so it is made here the same way.
+Picture::Picture(const QImage &image)
+{
+    const QImage pixels = image.convertToFormat(QImage::Format_RGB32);
+    CfPtr<CVPixelBufferRef> plain;
+    CVPixelBufferCreateWithBytes(nullptr, size_t(pixels.width()), size_t(pixels.height()), kCVPixelFormatType_32BGRA,
+                                 const_cast<uchar *>(pixels.constBits()), size_t(pixels.bytesPerLine()), nullptr, nullptr, nullptr, plain.out());
+    CVBufferSetAttachment(plain.get(), kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_709_2, kCVAttachmentMode_ShouldPropagate);
+    CVBufferSetAttachment(plain.get(), kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_ITU_R_709_2, kCVAttachmentMode_ShouldPropagate);
+    const QSize size = VideoEncoder::sizeFor(image.size());
+    CVPixelBufferCreate(nullptr, size_t(size.width()), size_t(size.height()), kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, nullptr, m_picture.out());
+    CfPtr<VTPixelTransferSessionRef> transfer;
+    VTPixelTransferSessionCreate(nullptr, transfer.out());
+    VTSessionSetProperty(transfer.get(), kVTPixelTransferPropertyKey_DestinationYCbCrMatrix, kCVImageBufferYCbCrMatrix_ITU_R_709_2);
+    VTPixelTransferSessionTransferImage(transfer.get(), plain.get(), m_picture.get());
+    m_encoder.open(size);
+}
+
+bool Picture::encode(bool keyFrame, QList<VideoEncoder::Frame> &frames)
+{
+    return m_encoder.encode(m_picture.get(), keyFrame, frames);
+}
+
+#endif
 
 // Takes the place of ScreenShare: the same picture 60 times a second, as if it were the screen.
 class PictureShare : public QObject
@@ -36,22 +113,8 @@ class PictureShare : public QObject
 public:
     PictureShare(SlaveSession *session, const QImage &image)
         : m_size(image.size())
+        , m_picture(image)
     {
-        const QImage pixels = image.convertToFormat(QImage::Format_RGB32);
-        ComPtr<IDXGIFactory1> factory;
-        ComPtr<IDXGIAdapter> adapter;
-        CreateDXGIFactory1(IID_PPV_ARGS(&factory));
-        factory->EnumAdapters(0, &adapter);
-        m_device = D3D::createDevice(adapter.Get());
-        D3D11_TEXTURE2D_DESC desc = {};
-        desc.Width = UINT(m_size.width());
-        desc.Height = UINT(m_size.height());
-        desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
-        desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-        desc.BindFlags = D3D11_BIND_RENDER_TARGET;
-        const D3D11_SUBRESOURCE_DATA data = { pixels.constBits(), UINT(pixels.bytesPerLine()), 0 };
-        m_device->CreateTexture2D(&desc, &data, &m_picture);
-
         session->setVideoThread(QThread::currentThread());
         connect(session, &SlaveSession::videoLinkReady, &server, &floofy::ViewServer::adopt);
         connect(session, &SlaveSession::masterChanged, &server, [this](bool connected) {
@@ -77,10 +140,10 @@ public:
 private:
     void sendOne()
     {
-        if (m_requests <= 0 || (!m_encoder.isOpen() && !m_encoder.open(m_device.Get(), m_size, m_size, 0)))
+        if (m_requests <= 0)
             return;
         QList<VideoEncoder::Frame> frames;
-        m_encoder.encode(m_picture.Get(), m_keyFrame, frames);
+        m_picture.encode(m_keyFrame, frames);
         m_requests -= int(frames.size());
         m_keyFrame = false;
         for (const VideoEncoder::Frame &frame : std::as_const(frames))
@@ -88,9 +151,7 @@ private:
     }
 
     const QSize m_size;
-    ComPtr<ID3D11Device> m_device;
-    ComPtr<ID3D11Texture2D> m_picture;
-    VideoEncoder m_encoder;
+    Picture m_picture;
     QTimer m_timer;
     int m_requests = 0;
     bool m_keyFrame = false;
@@ -100,7 +161,9 @@ private:
 
 int main(int argc, char **argv)
 {
+#ifdef Q_OS_WIN
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+#endif
     QCoreApplication app(argc, argv);
     if (argc < 3) {
         std::printf("check_remote <port> <key> [picture.png]\n");
@@ -108,7 +171,9 @@ int main(int argc, char **argv)
     }
     std::setvbuf(stdout, nullptr, _IONBF, 0);
 
+#ifdef Q_OS_WIN
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+#endif
 
     SlaveSession session;
     std::unique_ptr<ScreenShare> share;

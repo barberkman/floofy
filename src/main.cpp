@@ -9,6 +9,8 @@
 #include <QWindow>
 #include <QtQml/qqmlextensionplugin.h>
 
+#include <algorithm>
+
 #include "app/AppController.h"
 #include "app/Tray.h"
 #include "platform/Activation.h"
@@ -27,6 +29,11 @@ constexpr char kQuit[] = "quit"; // what it tells the running instance
 
 int main(int argc, char *argv[])
 {
+#ifdef Q_OS_MACOS
+    // Qt would bring Floofy to the front when it starts, away from what the user is doing.
+    if (std::any_of(argv, argv + argc, [](const char *argument) { return qstrcmp(argument, "--tray") == 0; }))
+        qputenv("QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM", "1");
+#endif
     // QApplication rather than QGuiApplication: the tray icon and the file picker are Qt Widgets.
     QApplication app(argc, argv);
     // The window comes and goes; only Quit in the tray menu ends the app.
@@ -41,18 +48,18 @@ int main(int argc, char *argv[])
     QCommandLineParser parser;
     const QCommandLineOption profileOption("profile", "Use a separate settings profile.", "name");
     parser.addOption(profileOption);
-    const QCommandLineOption trayOption("tray", "Start without showing the window, for a start with Windows.");
+    const QCommandLineOption trayOption("tray", "Start without showing the window, for a start with the system.");
     parser.addOption(trayOption);
     // For the installer.
     const QCommandLineOption quitOption("quit", "End the Floofy that is running, and wait for that.");
     parser.addOption(quitOption);
-    const QCommandLineOption autostartOption("autostart", "Set whether Floofy starts with Windows.", "on|off");
+    const QCommandLineOption autostartOption("autostart", "Set whether Floofy starts with the system.", "on|off");
     parser.addOption(autostartOption);
     parser.addHelpOption();
     parser.process(app);
     const QString profile = parser.value(profileOption);
 
-    // Data lives in %APPDATA%/floofy[-profile] (QStandardPaths::AppDataLocation).
+    // Data lives in %APPDATA%/floofy[-profile], on a Mac in ~/Library/Application Support.
     QApplication::setApplicationName(profile.isEmpty() ? "floofy" : "floofy-" + profile);
     QApplication::setOrganizationName("");
     QApplication::setApplicationVersion(FLOOFY_VERSION);
@@ -86,8 +93,11 @@ int main(int argc, char *argv[])
         return 0;
     }
     QLocalServer instanceServer;
+    // On a Mac it stays behind when Floofy crashes. With the lock taken, nobody can be using it.
+    QLocalServer::removeServer(instanceName);
     instanceServer.listen(instanceName);
 
+    Activation::keepResponsive();
     AppController controller(dataDir, profile);
 
     QQmlApplicationEngine engine;
@@ -112,6 +122,7 @@ int main(int argc, char *argv[])
     });
     controller.updateSummary();
     controller.updateRemoteDesktops();
+    Activation::whenOpenedAgain([&tray] { tray.showWindow(); });
     QObject::connect(&instanceServer, &QLocalServer::newConnection, &tray, [&instanceServer, &tray] {
         // Either it says that Floofy should end, or it leaves without a word and wants the window.
         while (QLocalSocket *knock = instanceServer.nextPendingConnection()) {

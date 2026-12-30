@@ -63,10 +63,12 @@ floofy_describe(Floofy "Floofy")
 target_sources(Floofy PRIVATE
     src/platform/win/Activation.cpp
     src/platform/win/Autostart.cpp
+    src/platform/win/ClipboardWatcher.cpp
     src/platform/win/FolderWatcher.cpp
     src/platform/win/InputHooks.cpp
     src/platform/win/InstallerRun.cpp
     src/platform/win/MonitorInput.cpp
+    src/platform/win/Permissions.cpp
     src/platform/win/RemotePicture.cpp
     src/platform/win/ServiceControl.cpp
     src/platform/win/ServiceNames.h

@@ -1,16 +1,18 @@
 #pragma once
 
 #include <QObject>
-#include <QSet>
 
-// The slave's hands: turns the master's events into real input with SendInput. Lives on the
+#include <memory>
+
+// The slave's hands: turns the master's events into real input. Lives on the
 // network thread and is called directly from the session, so nothing waits on the GUI.
 class InputInjector : public QObject
 {
     Q_OBJECT
 
 public:
-    using QObject::QObject;
+    explicit InputInjector(QObject *parent = nullptr);
+    ~InputInjector() override;
 
 public slots:
     // Positions are pixels from the top-left corner of this PC's whole desktop.
@@ -23,6 +25,6 @@ public slots:
     void leave();
 
 private:
-    QSet<quint32> m_keysDown; // scan | extended << 16 | vk << 17
-    quint8 m_buttonsDown = 0;
+    struct Private;
+    std::unique_ptr<Private> d; // what is held down
 };

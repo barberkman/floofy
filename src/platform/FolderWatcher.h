@@ -26,7 +26,6 @@ signals:
 private:
     struct Handles;
 
-    bool listen();
     void onEvent();
 
     const QString m_folder;

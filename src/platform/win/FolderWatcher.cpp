@@ -18,6 +18,15 @@ struct FolderWatcher::Handles
     QWinEventNotifier *notifier = nullptr;
     // What changed is not looked at; Windows still needs somewhere to write it.
     alignas(DWORD) char buffer[16 * 1024];
+
+    // Asks Windows for the next change anywhere below the folder. The answer signals the event.
+    bool listen()
+    {
+        return ReadDirectoryChangesW(directory, buffer, sizeof(buffer), TRUE,
+                                     FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME
+                                         | FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE,
+                                     nullptr, &overlapped, nullptr);
+    }
 };
 
 FolderWatcher::FolderWatcher(const QString &folder, QObject *parent)
@@ -39,7 +48,7 @@ FolderWatcher::FolderWatcher(const QString &folder, QObject *parent)
     m_handles->overlapped.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     m_handles->notifier = new QWinEventNotifier(m_handles->overlapped.hEvent, this);
     connect(m_handles->notifier, &QWinEventNotifier::activated, this, &FolderWatcher::onEvent);
-    if (!listen())
+    if (!m_handles->listen())
         m_handles->notifier->setEnabled(false);
 }
 
@@ -57,21 +66,12 @@ FolderWatcher::~FolderWatcher()
     CloseHandle(m_handles->overlapped.hEvent);
 }
 
-// Asks Windows for the next change anywhere below the folder. The answer signals the event.
-bool FolderWatcher::listen()
-{
-    return ReadDirectoryChangesW(m_handles->directory, m_handles->buffer, sizeof(m_handles->buffer), TRUE,
-                                 FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME
-                                     | FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE,
-                                 nullptr, &m_handles->overlapped, nullptr);
-}
-
 void FolderWatcher::onEvent()
 {
     if (!m_delay.isActive())
         m_delay.start();
     // Listening again also resets the event. It fails once the folder is gone; the event
     // would then stay signalled, so the notifier is switched off.
-    if (!listen())
+    if (!m_handles->listen())
         m_handles->notifier->setEnabled(false);
 }
