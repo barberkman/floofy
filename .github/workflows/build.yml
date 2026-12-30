@@ -1,4 +1,4 @@
-# Builds Floofy and runs its tests for every push to a branch that is not main; main has the
+# Builds Floofy for Windows and runs its tests for every push to a branch that is not main; main has the
 # release workflow. The built folder and an installer are kept for a week as the artifact "Floofy", to
 # try them. They have the version that the next release would get.
 name: Build
@@ -17,8 +17,7 @@ concurrency:
 
 jobs:
   # Jobs, so that none waits for another: "deploy" makes the version to try, "debug" runs the tests,
-  # "display" tries the virtual display's driver, and "installer" the installer. "mac", at the end, has
-  # the tests on a Mac.
+  # "display" tries the virtual display's driver, and "installer" the installer.
   build:
     strategy:
       fail-fast: false
@@ -177,56 +176,3 @@ jobs:
           name: Floofy
           path: floofy/build/deploy
           retention-days: 7
-
-  # Without a certificate, and without what needs the user's permission: input and the screen.
-  mac:
-    runs-on: macos-26
-    defaults:
-      run:
-        working-directory: floofy
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          path: floofy
-
-      - name: Get the QML design system
-        uses: actions/checkout@v5
-        with:
-          repository: barberkman/qmldesignsystem
-          path: qmldesignsystem
-
-      # Newer than for Windows: older ones need a framework that Apple has removed.
-      - name: Install Qt
-        uses: jurplel/install-qt-action@v4
-        with:
-          version: 6.10.3
-          cache: true
-
-      - name: Keep what vcpkg built
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/vcpkg/archives
-          key: vcpkg-macos-26-${{ hashFiles('floofy/vcpkg.json', 'floofy/cmake/triplets/*') }}
-
-      # What vcpkg builds libsodium with.
-      - name: Get the tools
-        run: |
-          brew install --quiet ninja autoconf autoconf-archive automake libtool
-          git clone --quiet --depth 1 https://github.com/microsoft/vcpkg "$RUNNER_TEMP/vcpkg"
-          "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
-
-      - name: Build
-        run: |
-          export QTDIR="$QT_ROOT_DIR" VCPKG_ROOT="$RUNNER_TEMP/vcpkg"
-          cmake --preset mac -DFLOOFY_SIGN_IDENTITY=-
-          cmake --build --preset mac-debug
-          cmake --build --preset mac-debug --target check_remote check_macdisplay check_macvideo
-
-      # What failed is also shown on the page of the run, without a look at the log.
-      - name: Test
-        shell: bash
-        run: |
-          ctest --preset mac-debug -j 3 | tee "$RUNNER_TEMP/tests.log" && exit 0
-          failed=$(grep -E '^(FAIL!|   (Actual|Expected|Loc))|\((Failed|Timeout|Subprocess|SEGFAULT)' "$RUNNER_TEMP/tests.log" | head -40)
-          echo "::error title=Tests on the Mac::${failed//$'\n'/%0A}"
-          exit 1

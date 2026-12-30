@@ -1,0 +1,71 @@
+# Builds Floofy for macOS and runs its tests for every push to a branch that is not main. Without a
+# certificate, and without what needs the user's permission: input and the screen.
+#
+# Apart from the Windows build, as GitHub does not always have a Mac to spare: the job is then cancelled
+# after a quarter of an hour, and can be run again by hand.
+name: Mac
+
+on:
+  workflow_dispatch:
+  push:
+    branches-ignore: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    runs-on: macos-26
+    defaults:
+      run:
+        working-directory: floofy
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: floofy
+
+      - name: Get the QML design system
+        uses: actions/checkout@v5
+        with:
+          repository: barberkman/qmldesignsystem
+          path: qmldesignsystem
+
+      # Newer than for Windows: older ones need a framework that Apple has removed.
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: 6.10.3
+          cache: true
+
+      - name: Keep what vcpkg built
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/vcpkg/archives
+          key: vcpkg-macos-26-${{ hashFiles('floofy/vcpkg.json', 'floofy/cmake/triplets/*') }}
+
+      # What vcpkg builds libsodium with.
+      - name: Get the tools
+        run: |
+          brew install --quiet ninja autoconf autoconf-archive automake libtool
+          git clone --quiet --depth 1 https://github.com/microsoft/vcpkg "$RUNNER_TEMP/vcpkg"
+          "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
+
+      - name: Build
+        run: |
+          export QTDIR="$QT_ROOT_DIR" VCPKG_ROOT="$RUNNER_TEMP/vcpkg"
+          cmake --preset mac -DFLOOFY_SIGN_IDENTITY=-
+          cmake --build --preset mac-debug
+          cmake --build --preset mac-debug --target check_remote check_macdisplay check_macvideo
+
+      # What failed is also shown on the page of the run, without a look at the log.
+      - name: Test
+        shell: bash
+        run: |
+          ctest --preset mac-debug -j 3 | tee "$RUNNER_TEMP/tests.log" && exit 0
+          failed=$(grep -E '^(FAIL!|   (Actual|Expected|Loc))|\((Failed|Timeout|Subprocess|SEGFAULT)' "$RUNNER_TEMP/tests.log" | head -40)
+          echo "::error title=Tests on the Mac::${failed//$'\n'/%0A}"
+          exit 1
