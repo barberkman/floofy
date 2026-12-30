@@ -222,5 +222,11 @@ jobs:
           cmake --build --preset mac-debug
           cmake --build --preset mac-debug --target check_remote check_macdisplay check_macvideo
 
+      # What failed is also shown on the page of the run, without a look at the log.
       - name: Test
-        run: ctest --preset mac-debug -j 3
+        shell: bash
+        run: |
+          ctest --preset mac-debug -j 3 | tee "$RUNNER_TEMP/tests.log" && exit 0
+          failed=$(grep -E '^(FAIL!|   (Actual|Expected|Loc))|\((Failed|Timeout|Subprocess|SEGFAULT)' "$RUNNER_TEMP/tests.log" | head -40)
+          echo "::error title=Tests on the Mac::${failed//$'\n'/%0A}"
+          exit 1
