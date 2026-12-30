@@ -106,8 +106,14 @@ void VideoEncoder::onFrame(void *context, void *, OSStatus status, VTEncodeInfoF
     for (size_t i = 0; frame.key && i < sets; ++i) {
         const uint8_t *set = nullptr;
         size_t size = 0;
-        if (CMVideoFormatDescriptionGetH264ParameterSetAtIndex(format, i, &set, &size, nullptr, nullptr) == noErr)
-            appendWithStartCode(frame.data, QByteArrayView(set, qsizetype(size)));
+        if (CMVideoFormatDescriptionGetH264ParameterSetAtIndex(format, i, &set, &size, nullptr, nullptr) != noErr)
+            continue;
+        const QByteArrayView unit(set, qsizetype(size));
+        // The hardware does not say that there is nothing to wait for.
+        if (unitType(unit) == NalType::SequenceParameters)
+            appendWithStartCode(frame.data, withoutReordering(unit));
+        else
+            appendWithStartCode(frame.data, unit);
     }
 
     const CMBlockBufferRef block = CMSampleBufferGetDataBuffer(sample);

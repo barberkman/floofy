@@ -63,6 +63,33 @@ private slots:
         QCOMPARE(toStream(hex("0002 419a 0001 42"), 2), hex("00000001 419a 00000001 42"));
     }
 
+    // What ffmpeg has confirmed: only the last part of each differs, which says that nothing is
+    // reordered.
+    void sequenceParametersCanSayThatNothingIsReordered_data()
+    {
+        QTest::addColumn<QByteArray>("before");
+        QTest::addColumn<QByteArray>("after");
+        QTest::newRow("Apple's hardware, which does not say") << hex("27640029ac52301e0089f97016a040404615af7be020")
+                                                              << hex("27640029ac52301e0089f97016a040404615af7be078442370");
+        QTest::newRow("x264, Baseline, with escapes") << hex("6742c02ad900780227e5c05a810102a0000003002000000f11e30649")
+                                                      << hex("6742c02ad900780227e5c05a810102a0000003002000000f11e1108c90");
+        QTest::newRow("a cropped size") << hex("6764002aacb200b8043f113602d4080815000003000100000300788f183248")
+                                        << hex("6764002aacb200b8043f113602d4080815000003000100000300788f08846480");
+        QTest::newRow("with buffer parameters") << hex("6764001facd9405005bb016d6e00000300020000030078c08000112a8800022551498600f1831960")
+                                                << hex("6764001facd9405005bb016d6e00000300020000030078c08000112a8800022551498600f0884658");
+    }
+
+    void sequenceParametersCanSayThatNothingIsReordered()
+    {
+        QFETCH(QByteArray, before);
+        QFETCH(QByteArray, after);
+        QCOMPARE(withoutReordering(before).toHex(), after.toHex());
+        QCOMPARE(withoutReordering(after).toHex(), after.toHex());
+        // Cut off anywhere, they stay as they are, or at least nothing breaks.
+        for (qsizetype length = 0; length < 12; ++length)
+            QCOMPARE(withoutReordering(before.left(length)).toHex(), before.left(length).toHex());
+    }
+
     void lengthsThatDoNotAddUpAreRefused()
     {
         QVERIFY(!toStream(hex("00000005 67640033"), 4));

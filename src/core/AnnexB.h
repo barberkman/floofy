@@ -20,6 +20,11 @@ quint8 unitType(QByteArrayView unit); // a NalType, or another number of the sta
 
 void appendWithStartCode(QByteArray &stream, QByteArrayView unit);
 void appendWithLength(QByteArray &data, QByteArrayView unit); // four bytes, the highest first
+// The sequence parameters with the word that pictures come in the order they are shown in. Without it
+// a decoder may keep some back to see whether an earlier one is still to come. They come back as they
+// were when they cannot be read.
+QByteArray withoutReordering(QByteArrayView sequenceParameters);
+
 // Units with lengths of that many bytes, as a stream. nullopt when the lengths do not add up.
 std::optional<QByteArray> toStream(QByteArrayView data, int lengthSize);
 
