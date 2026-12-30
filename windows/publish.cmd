@@ -3,7 +3,7 @@ rem Builds the Release version and publishes it to publish\Floofy: a folder with
 rem and the MSVC runtime that runs on a PC with nothing installed. Also packs that folder into
 rem publish\floofy_<date>_<time>.7z, to copy to the other PCs.
 setlocal
-set "ROOT=%~dp0"
+for %%I in ("%~dp0..") do set "ROOT=%%~fI\"
 set "OUT=%ROOT%publish\Floofy"
 set "SEVENZIP=%ProgramFiles%\7-Zip\7z.exe"
 

@@ -6,7 +6,7 @@ rem
 rem For another PC, make a folder that needs nothing installed:
 rem   cmake --build --preset deploy     ->  build\deploy\Floofy
 setlocal
-set "ROOT=%~dp0"
+for %%I in ("%~dp0..") do set "ROOT=%%~fI\"
 set "EXE=%ROOT%build\Release\Floofy.exe"
 
 if not defined QTDIR (

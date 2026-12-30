@@ -1,6 +1,6 @@
 #include <QtTest>
 
-#include "WindowsTools.h"
+#include "FolderTools.h"
 #include "sync/SyncPlan.h"
 
 #include <QTemporaryDir>
@@ -115,6 +115,7 @@ private slots:
         writeFile(folder.filePath("top.txt"), "12345");
         writeFile(folder.filePath("sub/deep/inner.bin"), QByteArray(3000, 'x'));
         writeFile(folder.filePath("sub/arriving.txt" + kSyncPartSuffix), "half");
+        writeFile(folder.filePath("sub/.DS_Store"), "a Mac's");
         QDir(folder.path()).mkpath("empty/folder");
 
         QList<SyncEntry> entries = scanFolder(folder.path());
@@ -162,8 +163,7 @@ private slots:
         writeFile(folder.filePath("plain.txt"), "x");
         writeFile(folder.filePath("sub/inner.txt"), "x");
         writeFile(elsewhere.filePath("deep/photo.jpg"), "x");
-        QVERIFY(run("cmd", { "/c", "mklink", "/J", QDir::toNativeSeparators(folder.filePath("linked")),
-                             QDir::toNativeSeparators(elsewhere.path()) }));
+        QVERIFY(linkFolder(folder.filePath("linked"), elsewhere.path()));
 
         const QStringList extras = { "plain.txt", "sub/inner.txt", "linked/deep/photo.jpg", "Private/a.txt",
                                      "private/deep/b.txt", "private.txt" };
@@ -173,7 +173,7 @@ private slots:
                  QStringList({ "plain.txt", "sub/inner.txt", "private.txt" }));
         QCOMPARE(deletableExtras({ "plain.txt" }, folder.path(), {}), QStringList({ "plain.txt" }));
 
-        QVERIFY(QDir().rmdir(folder.filePath("linked"))); // only the junction, not what it leads to
+        QVERIFY(removeLink(folder.filePath("linked"))); // only the link, not what it leads to
         QVERIFY(QFile::exists(elsewhere.filePath("deep/photo.jpg")));
     }
 };

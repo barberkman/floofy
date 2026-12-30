@@ -1,4 +1,4 @@
-#include "InstallerRun.h"
+#include "platform/InstallerRun.h"
 
 #include <QDir>
 #include <QWinEventNotifier>
@@ -8,30 +8,38 @@
 #include <windows.h>
 #include <shellapi.h>
 
+struct InstallerRun::Running
+{
+    HANDLE file = INVALID_HANDLE_VALUE; // keeps other programs from changing it, from the check on
+    HANDLE process = nullptr;
+    std::unique_ptr<QWinEventNotifier> watch;
+
+    ~Running()
+    {
+        watch.reset();
+        if (process)
+            CloseHandle(process);
+        if (file != INVALID_HANDLE_VALUE)
+            CloseHandle(file);
+    }
+};
+
 InstallerRun::InstallerRun(QObject *parent)
     : QObject(parent)
 {
 }
 
-InstallerRun::~InstallerRun()
-{
-    close();
-}
+InstallerRun::~InstallerRun() = default;
 
 bool InstallerRun::start(const floofy::Release &release, const QString &path)
 {
-    close();
+    m_running.reset();
+    auto running = std::make_unique<Running>();
     const std::wstring file = QDir::toNativeSeparators(path).toStdWString();
     // Others may only read it from here on.
-    m_file = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (m_file == INVALID_HANDLE_VALUE) {
-        m_file = nullptr;
+    running->file = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (running->file == INVALID_HANDLE_VALUE || !floofy::isInstallerOf(release, path))
         return false;
-    }
-    if (!floofy::isInstallerOf(release, path)) {
-        close();
-        return false;
-    }
 
     // Not "runas": the installer gets its rights itself and can then still open Floofy without them.
     SHELLEXECUTEINFOW info = { sizeof(info) };
@@ -39,29 +47,18 @@ bool InstallerRun::start(const floofy::Release &release, const QString &path)
     info.lpFile = file.c_str();
     info.lpParameters = L"/SILENT /NORESTART";
     info.nShow = SW_SHOWNORMAL;
-    if (!ShellExecuteExW(&info) || !info.hProcess) {
-        close();
+    if (!ShellExecuteExW(&info) || !info.hProcess)
         return false;
-    }
-    m_process = info.hProcess;
-    m_watch = std::make_unique<QWinEventNotifier>(m_process);
-    connect(m_watch.get(), &QWinEventNotifier::activated, this, [this] {
-        m_watch->setEnabled(false);
+    running->process = info.hProcess;
+    running->watch = std::make_unique<QWinEventNotifier>(running->process);
+    m_running = std::move(running);
+    connect(m_running->watch.get(), &QWinEventNotifier::activated, this, [this] {
+        m_running->watch->setEnabled(false);
         // Not from inside its own signal.
         QMetaObject::invokeMethod(this, [this] {
-            close();
+            m_running.reset();
             emit ended();
         }, Qt::QueuedConnection);
     });
     return true;
-}
-
-void InstallerRun::close()
-{
-    m_watch.reset();
-    if (m_process)
-        CloseHandle(m_process);
-    if (m_file)
-        CloseHandle(m_file);
-    m_process = m_file = nullptr;
 }

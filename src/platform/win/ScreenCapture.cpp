@@ -1,6 +1,6 @@
 #include "ScreenCapture.h"
 
-#include "Screens.h"
+#include "platform/Screens.h"
 #include "VideoConverter.h"
 
 using Microsoft::WRL::ComPtr;

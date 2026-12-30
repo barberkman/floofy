@@ -1,7 +1,7 @@
 // The icon and the version that Windows shows for the program. CMake fills in the names in @@.
 #include <winver.h>
 
-1 ICON "@CMAKE_CURRENT_SOURCE_DIR@/src/app/floofy.ico"
+1 ICON "@CMAKE_CURRENT_SOURCE_DIR@/windows/floofy.ico"
 
 1 VERSIONINFO
 FILEVERSION @RC_NUMBERS@

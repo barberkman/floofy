@@ -1,6 +1,6 @@
 #include <QtTest>
 
-#include "WindowsTools.h"
+#include "FolderTools.h"
 #include "net/BulkListener.h"
 #include "net/MasterHub.h"
 #include "net/SlaveSession.h"

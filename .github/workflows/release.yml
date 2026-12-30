@@ -132,7 +132,7 @@ jobs:
           done
           cmake --build --preset deploy
           # Inno Setup comes with the runner. The dash keeps bash from making a path of the option.
-          "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" -Qp "-DAppVersion=$VERSION" installer/Floofy.iss
+          "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" -Qp "-DAppVersion=$VERSION" windows/installer/Floofy.iss
 
       # Without Qt on the PATH, as on a PC where it is not installed.
       - name: Check that it starts

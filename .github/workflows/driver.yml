@@ -1,13 +1,10 @@
-# Builds and signs the virtual display driver in the folder "driver", and commits the result to
-# third_party/floofydisplay on the same branch. See driver/README.md. Not on main: it gets the files
+# Builds and signs the virtual display driver in the folder "windows/driver", and commits the result to
+# windows/third_party/floofydisplay on the same branch. See windows/driver/README.md. Not on main: it gets the files
 # along with the change they were built from.
 name: Driver
 
 on:
   workflow_dispatch:
-  push:
-    branches-ignore: [main]
-    paths: [driver/**, '!driver/**.md', .github/workflows/driver.yml]
 
 permissions:
   contents: write
@@ -22,7 +19,7 @@ jobs:
     defaults:
       run:
         shell: pwsh
-        working-directory: driver
+        working-directory: windows/driver
     steps:
       - uses: actions/checkout@v5
 
@@ -86,14 +83,14 @@ jobs:
         working-directory: .
         run: |
           set -euo pipefail
-          mkdir -p third_party/floofydisplay
+          mkdir -p windows/third_party/floofydisplay
           for file in FloofyDisplay.dll FloofyDisplay.inf FloofyDisplay.cat FloofyDisplay.cer LICENSE.txt; do
-            find driver/out -maxdepth 1 -iname "$file" -exec cp {} "third_party/floofydisplay/$file" \;
-            test -f "third_party/floofydisplay/$file"
+            find windows/driver/out -maxdepth 1 -iname "$file" -exec cp {} "windows/third_party/floofydisplay/$file" \;
+            test -f "windows/third_party/floofydisplay/$file"
           done
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add third_party/floofydisplay
+          git add windows/third_party/floofydisplay
           git commit -m "Build the virtual display driver" -m "From the source at $GITHUB_SHA, by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           git pull --rebase origin "$GITHUB_REF_NAME"
           git push origin "HEAD:$GITHUB_REF_NAME"

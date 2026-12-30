@@ -1,6 +1,6 @@
 #include "Helper.h"
 
-#include "platform/win/Screens.h"
+#include "platform/Screens.h"
 #include "platform/win/ServiceNames.h"
 
 #include <QJsonDocument>

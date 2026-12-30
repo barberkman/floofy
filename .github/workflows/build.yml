@@ -93,7 +93,7 @@ jobs:
             sleep $wait
           done
           # Inno Setup comes with the runner. The dash keeps bash from making a path of the option.
-          pack() { "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" -Qp "-DAppVersion=$1" installer/Floofy.iss; }
+          pack() { "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" -Qp "-DAppVersion=$1" windows/installer/Floofy.iss; }
           case ${{ matrix.job }} in
             deploy) cmake --build --preset deploy -- -m
                     ls -l build/deploy/Floofy/display/FloofyDisplay.{inf,cat,cer,dll}
@@ -164,7 +164,7 @@ jobs:
           $deploy = Resolve-Path build\deploy
           # Not through the short name of the folder, which a process does not report.
           $old = (Get-Item "$env:TEMP\old\v$env:LAST\Floofy").FullName
-          installer\check.ps1 -First "$deploy\Floofy-Setup-v$env:VERSION.exe" -Second "$deploy\Floofy-Setup-v$env:AFTER.exe" -Old $old
+          windows\installer\check.ps1 -First "$deploy\Floofy-Setup-v$env:VERSION.exe" -Second "$deploy\Floofy-Setup-v$env:AFTER.exe" -Old $old
 
       - name: Lint the QML
         if: matrix.job == 'debug'

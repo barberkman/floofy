@@ -7,8 +7,8 @@
 #include "core/OutQueue.h"
 #include "core/SecureChannel.h"
 #include "net/Updater.h"
-#include "platform/win/InstallerRun.h"
-#include "platform/win/ServiceControl.h"
+#include "platform/InstallerRun.h"
+#include "platform/ServiceControl.h"
 
 #include <QHash>
 #include <QObject>

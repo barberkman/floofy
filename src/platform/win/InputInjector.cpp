@@ -1,4 +1,4 @@
-#include "InputInjector.h"
+#include "platform/InputInjector.h"
 
 #include "core/Protocol.h"
 

@@ -12,6 +12,8 @@
 #include <memory>
 #include <optional>
 
+class RemotePicture;
+
 // Shows the screen of a remote desktop slave and sends it the mouse, and the keyboard while it has
 // the focus. The picture arrives and is decoded on a thread of its own.
 class RemoteScreen : public QQuickItem
@@ -90,7 +92,6 @@ protected:
 
 private:
     class Worker;
-    struct SharedPicture;
 
     void follow(bool connected);
     void setStatus(Status status, const QRect &screen);
@@ -121,8 +122,8 @@ private:
     bool m_entered = false; // the slave was told that input is coming
     QPoint m_pointer;       // the cursor on the slave
 
-    std::shared_ptr<SharedPicture> m_picture; // the thread's newest picture, for the render thread
-    bool m_adapterKnown = false;              // render thread
+    std::shared_ptr<RemotePicture> m_picture; // shared with the thread
+    bool m_attached = false;                  // render thread
     QThread m_thread;
     Worker *m_worker; // lives on the thread
 };

@@ -11,8 +11,8 @@
 
 #include "app/AppController.h"
 #include "app/Tray.h"
-#include "platform/win/Activation.h"
-#include "platform/win/Autostart.h"
+#include "platform/Activation.h"
+#include "platform/Autostart.h"
 
 #ifdef FLOOFY_HAS_TEST_AGENT
 #include "QmlTestAgent.h"

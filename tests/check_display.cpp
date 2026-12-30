@@ -7,8 +7,8 @@
 //   build\Debug\check_display.exe        (Qt's bin folder on PATH)
 
 #include "platform/win/ScreenCapture.h"
-#include "platform/win/Screens.h"
-#include "platform/win/VirtualDisplay.h"
+#include "platform/Screens.h"
+#include "platform/VirtualDisplay.h"
 
 #include <QCoreApplication>
 #include <QElapsedTimer>

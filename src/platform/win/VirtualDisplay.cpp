@@ -1,4 +1,4 @@
-#include "VirtualDisplay.h"
+#include "platform/VirtualDisplay.h"
 
 #include "InputDesktop.h"
 
@@ -14,7 +14,7 @@
 #include <dxgi.h>
 #include <wrl/client.h>
 
-#include "../../../driver/FloofyDisplay.h"
+#include "../../../windows/driver/FloofyDisplay.h"
 
 #include <algorithm>
 #include <climits>

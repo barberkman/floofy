@@ -17,7 +17,7 @@ It runs in user mode, so a crash cannot take Windows down.
 ## Building and signing
 
 `.github/workflows/driver.yml` does both after every push to a branch that changes something here,
-and commits the result to `third_party/floofydisplay` on that branch. Floofy's own build only copies
+and commits the result to `windows/third_party/floofydisplay` on that branch. Floofy's own build only copies
 it from there, so it does not change with every release.
 
 Windows only installs a driver whose signer it trusts. The workflow makes a new certificate for

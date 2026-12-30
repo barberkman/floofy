@@ -3,21 +3,17 @@
 #include "AppController.h"
 #include "core/ViewSize.h"
 #include "net/ViewClient.h"
-#include "platform/win/VideoDecoder.h"
+#include "platform/RemotePicture.h"
 
 #include <QCursor>
 #include <QElapsedTimer>
 #include <QPixmap>
 #include <QQuickWindow>
-#include <QSGRendererInterface>
-#include <QSGImageNode>
 #include <QScreen>
 
-#include <mutex>
 #include <optional>
 
 using namespace floofy;
-using Microsoft::WRL::ComPtr;
 
 namespace {
 // Changing displays takes the slave a moment, so it waits until the window has its final size.
@@ -34,21 +30,11 @@ static_assert(int(RemoteScreen::DisplayUnknown) == floofy::DisplayStatus::Unknow
               && int(RemoteScreen::DisplayOn) == floofy::DisplayStatus::On
               && int(RemoteScreen::DisplayFailed) == floofy::DisplayStatus::Failed);
 
-// The decoder's texture, as the render thread gets to see it.
-struct RemoteScreen::SharedPicture
-{
-    std::mutex mutex;
-    ComPtr<ID3D11Texture2D> texture; // keeps the handle valid
-    HANDLE handle = nullptr;
-    QSize size;
-    quint64 serial = 0; // counts the pictures
-};
-
 // Receives and decodes on the thread, and reports to the item. The item outlives the thread.
 class RemoteScreen::Worker : public QObject
 {
 public:
-    Worker(RemoteScreen *item, std::shared_ptr<SharedPicture> picture)
+    Worker(RemoteScreen *item, std::shared_ptr<RemotePicture> picture)
         : m_item(item)
         , m_picture(std::move(picture))
         , m_client(this)
@@ -73,14 +59,17 @@ public:
         });
     }
 
+    ~Worker() override { m_picture->close(); }
+
     void setSlave(const std::optional<SlaveConfig> &slave)
     {
         m_slave = slave;
         start();
     }
-    void setAdapter(const LUID &adapter)
+    // It is known where the picture will be shown.
+    void setAttached()
     {
-        m_adapter = adapter;
+        m_attached = true;
         start();
     }
     void setPaused(bool paused) { m_client.setPaused(paused); }
@@ -93,13 +82,13 @@ private:
         QMetaObject::invokeMethod(m_item, [item = m_item, function] { function(item); }, Qt::QueuedConnection);
     }
 
-    // Only once it is known where the picture will be shown, as it must be decoded there.
+    // Only once the picture is attached, as it must be decoded where it will be shown.
     void start()
     {
         m_client.stop();
-        if (!m_slave || !m_adapter)
+        if (!m_slave || !m_attached)
             return;
-        if (!m_decoder.isOpen() && !m_decoder.open(*m_adapter))
+        if (!m_picture->isOpen() && !m_picture->open())
             return tell([](RemoteScreen *item) { item->setStatus(Failed, item->m_screen); });
         m_client.connectTo(m_slave->address, m_slave->port, m_slave->key);
     }
@@ -112,23 +101,15 @@ private:
         QElapsedTimer timer;
         timer.start();
         int pictures = 0;
-        if (!m_decoder.decode(frame.data, pictures)) {
+        if (!m_picture->decode(frame.data, pictures)) {
             m_waitForKeyFrame = true;
-            if (!m_decoder.open(*m_adapter))
+            if (!m_picture->open())
                 return tell([](RemoteScreen *item) { item->setStatus(Failed, item->m_screen); });
             return m_client.next(true);
         }
         m_client.next(false);
-        if (pictures > 0) {
-            {
-                std::lock_guard<std::mutex> lock(m_picture->mutex);
-                m_picture->texture = m_decoder.picture();
-                m_picture->handle = m_decoder.sharedHandle();
-                m_picture->size = m_decoder.size();
-                ++m_picture->serial;
-            }
+        if (pictures > 0)
             tell([](RemoteScreen *item) { item->update(); });
-        }
         measure(frame.ageUs / 1000.0 + timer.nsecsElapsed() / 1e6);
     }
 
@@ -150,119 +131,19 @@ private:
     }
 
     RemoteScreen *m_item;
-    std::shared_ptr<SharedPicture> m_picture;
+    std::shared_ptr<RemotePicture> m_picture;
     ViewClient m_client;
-    VideoDecoder m_decoder;
     std::optional<SlaveConfig> m_slave;
-    std::optional<LUID> m_adapter;
+    bool m_attached = false;
     bool m_waitForKeyFrame = true;
     QElapsedTimer m_second;
     int m_frames = 0;
     double m_delaySum = 0;
 };
 
-namespace {
-
-// Draws a copy of the newest picture: the decoder is already busy with the next one. Lives on the
-// render thread, with the window's graphics device.
-class PictureNode : public QSGNode
-{
-public:
-    explicit PictureNode(QQuickWindow *window)
-        : m_window(window)
-        , m_image(window->createImageNode())
-    {
-        m_image->setFiltering(QSGTexture::Linear);
-    }
-
-    bool open(ID3D11Device *device, HANDLE handle, const QSize &size)
-    {
-        ComPtr<ID3D11Texture2D> shared;
-        ComPtr<IDXGIKeyedMutex> mutex;
-        if (FAILED(device->OpenSharedResource(handle, IID_PPV_ARGS(&shared))) || FAILED(shared.As(&mutex)))
-            return false;
-        D3D11_TEXTURE2D_DESC desc = {};
-        shared->GetDesc(&desc);
-        desc.MipLevels = 0; // all of them
-        desc.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
-        ComPtr<ID3D11Texture2D> copy;
-        ComPtr<ID3D11ShaderResourceView> view;
-        if (FAILED(device->CreateTexture2D(&desc, nullptr, &copy)) || FAILED(device->CreateShaderResourceView(copy.Get(), nullptr, &view)))
-            return false;
-        std::unique_ptr<QSGTexture> plain(QNativeInterface::QSGD3D11Texture::fromNative(copy.Get(), m_window, size));
-        std::unique_ptr<QSGTexture> reduced(QNativeInterface::QSGD3D11Texture::fromNative(copy.Get(), m_window, size,
-                                                                                          QQuickWindow::TextureHasMipmaps));
-        m_image->setTexture(plain.get()); // before the old ones go
-        if (!m_image->parent())
-            appendChildNode(m_image);
-        m_plain = std::move(plain);
-        m_reduced = std::move(reduced);
-        m_shared = shared;
-        m_mutex = mutex;
-        m_copy = copy;
-        m_view = view;
-        m_handle = handle;
-        m_size = size;
-        m_serial = m_reducedSerial = 0;
-        return true;
-    }
-    ~PictureNode() override
-    {
-        if (!m_image->parent())
-            delete m_image; // never shown, so not a child yet
-    }
-
-    bool shows(HANDLE handle, const QSize &size) const { return m_handle == handle && m_size == size; }
-
-    // False when the decoder is writing just now.
-    bool copy(ID3D11DeviceContext *context, quint64 serial)
-    {
-        if (serial == m_serial)
-            return true;
-        if (m_mutex->AcquireSync(0, 10) != S_OK)
-            return false;
-        context->CopySubresourceRegion(m_copy.Get(), 0, 0, 0, 0, m_shared.Get(), 0, nullptr);
-        m_mutex->ReleaseSync(0);
-        m_serial = serial;
-        m_image->markDirty(DirtyMaterial);
-        return true;
-    }
-
-    // Where to draw it. Below half its size, filtering alone would skip pixels; the reduced versions
-    // of the picture (mipmaps) have them all. Above that they would only blur it.
-    void place(ID3D11DeviceContext *context, const QRectF &rect, qreal devicePixelRatio)
-    {
-        const bool reduced = rect.width() * devicePixelRatio < m_size.width() / 2.0;
-        if (reduced && m_reducedSerial != m_serial) {
-            context->GenerateMips(m_view.Get());
-            m_reducedSerial = m_serial;
-        }
-        m_image->setTexture(reduced ? m_reduced.get() : m_plain.get());
-        m_image->setMipmapFiltering(reduced ? QSGTexture::Linear : QSGTexture::None);
-        m_image->setRect(rect);
-    }
-
-private:
-    QQuickWindow *m_window;
-    QSGImageNode *m_image; // a child once it has a texture
-    // The same texture with and without its mipmaps: Qt does not let one be used both ways.
-    std::unique_ptr<QSGTexture> m_plain;
-    std::unique_ptr<QSGTexture> m_reduced;
-    ComPtr<ID3D11Texture2D> m_shared;
-    ComPtr<IDXGIKeyedMutex> m_mutex;
-    ComPtr<ID3D11Texture2D> m_copy;
-    ComPtr<ID3D11ShaderResourceView> m_view;
-    HANDLE m_handle = nullptr;
-    QSize m_size;
-    quint64 m_serial = 0;
-    quint64 m_reducedSerial = 0; // the picture the mipmaps were made of
-};
-
-} // namespace
-
 RemoteScreen::RemoteScreen(QQuickItem *parent)
     : QQuickItem(parent)
-    , m_picture(std::make_shared<SharedPicture>())
+    , m_picture(std::make_shared<RemotePicture>())
     , m_worker(new Worker(this, m_picture))
 {
     m_viewTimer.setSingleShot(true);
@@ -432,37 +313,14 @@ QRectF RemoteScreen::pictureRect() const
 
 QSGNode *RemoteScreen::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
 {
-    auto *node = static_cast<PictureNode *>(old);
-    const QSGRendererInterface *renderer = window()->rendererInterface();
-    if (renderer->graphicsApi() != QSGRendererInterface::Direct3D11)
-        return nullptr;
-    auto *device = static_cast<ID3D11Device *>(renderer->getResource(window(), QSGRendererInterface::DeviceResource));
-    auto *context = static_cast<ID3D11DeviceContext *>(renderer->getResource(window(), QSGRendererInterface::DeviceContextResource));
-    if (!device || !context)
-        return node;
-    if (!m_adapterKnown) {
-        m_adapterKnown = true;
-        QMetaObject::invokeMethod(m_worker, [worker = m_worker, adapter = D3D::adapterOf(device)] { worker->setAdapter(adapter); });
+    if (!m_attached && m_picture->attach(window())) {
+        m_attached = true;
+        QMetaObject::invokeMethod(m_worker, [worker = m_worker] { worker->setAttached(); });
     }
-
-    std::lock_guard<std::mutex> lock(m_picture->mutex);
-    if (!m_picture->texture || m_screen.isEmpty()) {
-        delete node;
-        return nullptr;
-    }
-    const bool fresh = !node;
-    if (fresh)
-        node = new PictureNode(window());
-    if (!node->shows(m_picture->handle, m_picture->size) && !node->open(device, m_picture->handle, m_picture->size)) {
-        if (fresh) {
-            delete node;
-            return nullptr;
-        }
-        return node; // the next picture tries again
-    }
-    if (!node->copy(context, m_picture->serial))
-        QMetaObject::invokeMethod(this, &QQuickItem::update, Qt::QueuedConnection); // the decoder has it just now
-    node->place(context, pictureRect(), window()->effectiveDevicePixelRatio());
+    bool again = false;
+    QSGNode *node = m_picture->draw(old, window(), pictureRect(), again);
+    if (again)
+        QMetaObject::invokeMethod(this, &QQuickItem::update, Qt::QueuedConnection);
     return node;
 }
 

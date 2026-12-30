@@ -1,2 +1,2 @@
 # Signed: a changed line ending would break the signature.
-third_party/floofydisplay/** -text
+windows/third_party/floofydisplay/** -text

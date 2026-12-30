@@ -1,4 +1,4 @@
-#include "FolderWatcher.h"
+#include "platform/FolderWatcher.h"
 
 #include <QDir>
 #include <QWinEventNotifier>

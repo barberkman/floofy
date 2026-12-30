@@ -8,8 +8,8 @@
 
 #include "net/SlaveSession.h"
 #include "net/ViewServer.h"
-#include "platform/win/ScreenShare.h"
-#include "platform/win/Screens.h"
+#include "platform/ScreenShare.h"
+#include "platform/Screens.h"
 #include "platform/win/VideoEncoder.h"
 
 #include <QCoreApplication>

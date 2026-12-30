@@ -6,7 +6,7 @@
 //   build\Debug\check_injector.exe        (Qt's bin folder on PATH)
 
 #include "platform/win/InjectorThread.h"
-#include "platform/win/Screens.h"
+#include "platform/Screens.h"
 
 #include <QGuiApplication>
 

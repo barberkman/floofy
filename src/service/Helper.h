@@ -3,7 +3,7 @@
 #include "ServiceConfig.h"
 #include "net/SlaveSession.h"
 #include "platform/win/InjectorThread.h"
-#include "platform/win/ScreenShare.h"
+#include "platform/ScreenShare.h"
 
 #include <QList>
 #include <QLocalServer>

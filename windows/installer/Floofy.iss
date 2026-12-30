@@ -3,13 +3,13 @@
 ;
 ;   cmake --preset windows -DFLOOFY_VERSION=1.2.3
 ;   cmake --build --preset deploy
-;   ISCC /DAppVersion=1.2.3 installer\Floofy.iss        ->  build\deploy\Floofy-Setup-v1.2.3.exe
+;   ISCC /DAppVersion=1.2.3 windows\installer\Floofy.iss        ->  build\deploy\Floofy-Setup-v1.2.3.exe
 
 #ifndef AppVersion
-  #error Give the version: ISCC /DAppVersion=1.2.3 installer\Floofy.iss
+  #error Give the version: ISCC /DAppVersion=1.2.3 windows\installer\Floofy.iss
 #endif
 #ifndef Source
-  #define Source "..\build\deploy\Floofy"
+  #define Source "..\..\build\deploy\Floofy"
 #endif
 
 [Setup]
@@ -30,9 +30,9 @@ PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
-OutputDir=..\build\deploy
+OutputDir=..\..\build\deploy
 OutputBaseFilename=Floofy-Setup-v{#AppVersion}
-SetupIconFile=..\src\app\floofy.ico
+SetupIconFile=..\floofy.ico
 UninstallDisplayIcon={app}\Floofy.exe
 WizardStyle=modern
 Compression=lzma2/max

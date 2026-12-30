@@ -16,11 +16,13 @@ constexpr qint64 kTimeToleranceMs = 2000;
 
 bool canList(const QString &folder)
 {
+    QString path = QDir::toNativeSeparators(QDir(folder).absolutePath());
+#ifdef Q_OS_WIN
     // With this prefix Windows takes paths longer than 260 characters.
-    const QString path = QDir::toNativeSeparators(QDir(folder).absolutePath());
-    const QString prefixed = path.startsWith("\\\\") ? "\\\\?\\UNC" + path.mid(1) : "\\\\?\\" + path;
+    path = path.startsWith("\\\\") ? "\\\\?\\UNC" + path.mid(1) : "\\\\?\\" + path;
+#endif
     std::error_code error;
-    const std::filesystem::directory_iterator it(std::filesystem::path(prefixed.toStdWString()), error);
+    const std::filesystem::directory_iterator it(std::filesystem::path(path.toStdWString()), error);
     return !error;
 }
 
@@ -48,7 +50,8 @@ QList<SyncEntry> scanFolder(const QString &root)
     QDirIterator it(root, QDir::Files | QDir::Hidden | QDir::NoSymLinks, QDirIterator::Subdirectories);
     while (it.hasNext()) {
         const QFileInfo info = it.nextFileInfo();
-        if (info.fileName().endsWith(kSyncPartSuffix))
+        // The Finder writes the latter into every folder it shows, about that Mac only.
+        if (info.fileName().endsWith(kSyncPartSuffix) || info.fileName() == ".DS_Store")
             continue;
         entries.append(SyncEntry{ dir.relativeFilePath(info.filePath()), quint64(info.size()),
                                   info.lastModified().toMSecsSinceEpoch() });

@@ -14,7 +14,7 @@
 #include <setupapi.h>
 #include <wincrypt.h>
 
-#include "../../driver/FloofyDisplay.h"
+#include "../../windows/driver/FloofyDisplay.h"
 
 #include <iterator>
 #include <string>

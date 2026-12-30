@@ -14,17 +14,42 @@
         "VCPKG_TARGET_TRIPLET": "x64-windows-static-md",
         "VCPKG_INSTALLED_DIR": "${sourceDir}/build/vcpkg_installed"
       }
+    },
+    {
+      "name": "mac",
+      "description": "Xcode's compiler with Ninja, Apple silicon. Qt 6.8.4 or newer from QTDIR, libsodium from vcpkg (VCPKG_ROOT, manifest mode).",
+      "generator": "Ninja Multi-Config",
+      "binaryDir": "${sourceDir}/build",
+      "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
+      "cacheVariables": {
+        "CMAKE_PREFIX_PATH": "$env{QTDIR}",
+        "CMAKE_CONFIGURATION_TYPES": "Debug;Release",
+        "CMAKE_OSX_ARCHITECTURES": "arm64",
+        "CMAKE_OSX_DEPLOYMENT_TARGET": "14.0",
+        "VCPKG_TARGET_TRIPLET": "arm64-osx",
+        "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/cmake/triplets",
+        "VCPKG_INSTALLED_DIR": "${sourceDir}/build/vcpkg_installed"
+      }
     }
   ],
   "buildPresets": [
     { "name": "debug", "configurePreset": "windows", "configuration": "Debug" },
     { "name": "release", "configurePreset": "windows", "configuration": "Release" },
-    { "name": "deploy", "configurePreset": "windows", "configuration": "Release", "targets": ["deploy"] }
+    { "name": "deploy", "configurePreset": "windows", "configuration": "Release", "targets": ["deploy"] },
+    { "name": "mac-debug", "configurePreset": "mac", "configuration": "Debug" },
+    { "name": "mac-release", "configurePreset": "mac", "configuration": "Release" },
+    { "name": "mac-deploy", "configurePreset": "mac", "configuration": "Release", "targets": ["deploy"] }
   ],
   "testPresets": [
     {
       "name": "debug",
       "configurePreset": "windows",
+      "configuration": "Debug",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "mac-debug",
+      "configurePreset": "mac",
       "configuration": "Debug",
       "output": { "outputOnFailure": true }
     }

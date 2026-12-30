@@ -2,7 +2,7 @@
 # over itself with the display driver installed, and away again. For the build machines only: it
 # ends every Floofy, and deletes the settings of whoever runs it.
 #
-#   installer\check.ps1 -First Floofy-Setup-v0.1.9.exe -Second Floofy-Setup-v0.1.10.exe -Old <unpacked zip of v0.1.8>
+#   windows\installer\check.ps1 -First Floofy-Setup-v0.1.9.exe -Second Floofy-Setup-v0.1.10.exe -Old <unpacked zip of v0.1.8>
 param(
   [Parameter(Mandatory)] [string] $First,
   [Parameter(Mandatory)] [string] $Second,
