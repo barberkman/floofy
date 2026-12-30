@@ -159,6 +159,7 @@ void MasterSession::send(const OutEvent &event)
         m_lastY = event.y;
         break;
     case OutEvent::Enter:
+        m_tailPending = false; // it would take the cursor back to where it was before
         m_link->send(Enter{ event.x, event.y, m_sealer.lastSeq() });
         break;
     case OutEvent::Leave:

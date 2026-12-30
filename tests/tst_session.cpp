@@ -343,6 +343,20 @@ private slots:
         QTRY_COMPARE(master.status[1].screen, QSize(1280, 720));
     }
 
+    // The last move is sent again after a moment. Not when control has just entered somewhere else.
+    void anOldMoveDoesNotFollowEnter()
+    {
+        Slave slave(m_key);
+        Master master;
+        master.hub.setSlaves({ slave.config(1, m_key) });
+        QTRY_COMPARE(master.status[1].state, SlaveStatus::Connected);
+        master.send(outEvent(OutEvent::Move, 1, 1, 2));
+        master.send(outEvent(OutEvent::Enter, 1, 100, 200));
+        QTRY_COMPARE(slave.enter.count(), 1);
+        QTest::qWait(200);
+        QCOMPARE(slave.move.count(), 0);
+    }
+
     void inputReachesOnlyTheSlaveItIsMeantFor()
     {
         Slave first(m_key);
