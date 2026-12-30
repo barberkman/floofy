@@ -58,6 +58,7 @@ struct GitHub : QTcpServer
 };
 
 constexpr Updater::Intervals kQuick{ 50, 50, 1500 }; // the "day" has 1.5 seconds
+constexpr int kSlowMs = 40000; // GitHub's Macs take seconds to find out that nobody listens on a port
 
 } // namespace
 
@@ -243,12 +244,12 @@ private slots:
         QSignalSpy changed(&updater, &Updater::changed);
         QSignalSpy checked(&updater, &Updater::checked);
         updater.start(true, QDateTime(), QString());
-        QTRY_VERIFY(checked.count() >= 2);
+        QTRY_VERIFY_WITH_TIMEOUT(checked.count() >= 2, kSlowMs);
         QTest::qWait(500);
         QCOMPARE(changed.count(), 0); // nobody hears of it
         updater.setAutomatic(false);
-        QTRY_COMPARE((updater.check(), updater.state()), Updater::Checking);
-        QTRY_COMPARE(updater.problem(), Updater::Unreachable);
+        QTRY_COMPARE_WITH_TIMEOUT((updater.check(), updater.state()), Updater::Checking, kSlowMs);
+        QTRY_COMPARE_WITH_TIMEOUT(updater.problem(), Updater::Unreachable, kSlowMs);
         QCOMPARE(updater.state(), Updater::Idle);
     }
 
