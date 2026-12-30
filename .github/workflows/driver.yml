@@ -5,6 +5,9 @@ name: Driver
 
 on:
   workflow_dispatch:
+  push:
+    branches-ignore: [main]
+    paths: [windows/driver/**, '!windows/driver/**.md']
 
 permissions:
   contents: write
