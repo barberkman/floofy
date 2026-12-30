@@ -19,7 +19,10 @@ $link = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Floofy.lnk"
 $failures = 0
 
 function Check([string] $what, [bool] $ok, $seen = '') {
-  if ($ok) { "ok    $what" } else { "FAIL  $what   $seen"; $script:failures++ }
+  if ($ok) { "ok    $what"; return }
+  "FAIL  $what   $seen"
+  "::error title=Installer::$what   $seen" # shown on the page of the run, without a look at the log
+  $script:failures++
 }
 # Waits a while for something that takes a moment.
 function Await([scriptblock] $condition, [int] $seconds = 20) {
