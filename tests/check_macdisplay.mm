@@ -1,4 +1,4 @@
-// Manual check, not part of ctest because it changes this Mac's displays for about half a minute. Shows
+// Manual check, not part of ctest because it changes this Mac's displays for about a minute. Shows
 // the virtual display in several sizes and says how long each change took, and whether everything is
 // back afterwards, also after a crash. And whether it leaves them alone while the lock screen is up, which
 // is only pretended here; check_maclock has a real one.
