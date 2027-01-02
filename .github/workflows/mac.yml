@@ -75,7 +75,7 @@ jobs:
         run: |
           build/Debug/check_maclock "$RUNNER_TEMP/lock-screen" | while IFS= read -r line; do echo "$(date +%T)  $line"; done
           sleep 20
-          sudo log show --last 3m --info --style compact --predicate '(process == "loginwindow" OR process == "opendirectoryd" OR process == "authd") AND (eventMessage CONTAINS[c] "authent" OR eventMessage CONTAINS[c] "unlock")' | cut -c1-230 | tail -n 60
+          sudo log show --last 4m --info --style compact --predicate '(process == "loginwindow" OR process == "opendirectoryd" OR process == "authd") AND (eventMessage CONTAINS[c] "authent" OR eventMessage CONTAINS[c] "unlock" OR eventMessage CONTAINS[c] "password")' | cut -c1-230 | tail -n 90
 
       - uses: actions/upload-artifact@v4
         if: always()
