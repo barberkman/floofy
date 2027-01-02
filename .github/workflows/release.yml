@@ -2,6 +2,10 @@
 # to main. The release has an installer, and a zip with Floofy.exe and all it needs; when it does not
 # build or start there is no release.
 #
+# The zip with Floofy.app for a Mac is added to that release afterwards. GitHub does not always have a
+# Mac to spare, and Windows need not wait for one: the job "mac" is then cancelled after a quarter of an
+# hour. Run only that job again by hand, as all of them again would find the commit already released.
+#
 # Floofy is built with the QML design system, a public repository of its own.
 #
 # The version goes up from the latest vX.Y.Z tag, judged by the commits since that tag:
@@ -29,6 +33,9 @@ concurrency:
 jobs:
   release:
     runs-on: windows-2022
+    outputs:
+      skip: ${{ steps.version.outputs.skip }}
+      version: ${{ steps.version.outputs.version }}
     defaults:
       run:
         shell: bash
@@ -174,3 +181,74 @@ jobs:
             --target "$GITHUB_SHA" \
             --title "Floofy v$VERSION" \
             --generate-notes
+
+  # As in the Mac workflow, which tries all of this but the upload on every other branch.
+  mac:
+    needs: release
+    if: needs.release.outputs.skip == 'false'
+    runs-on: macos-26
+    defaults:
+      run:
+        shell: bash
+        working-directory: floofy
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: floofy
+
+      - name: Get the QML design system
+        uses: actions/checkout@v5
+        with:
+          repository: barberkman/qmldesignsystem
+          path: qmldesignsystem
+
+      # Newer than for Windows: older ones need a framework that Apple has removed.
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: 6.10.3
+          cache: true
+
+      - name: Keep what vcpkg built
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/vcpkg/archives
+          key: vcpkg-macos-26-${{ hashFiles('floofy/vcpkg.json', 'floofy/cmake/triplets/*') }}
+
+      # What vcpkg builds libsodium with.
+      - name: Get the tools
+        run: |
+          brew install --quiet ninja autoconf autoconf-archive automake libtool
+          git clone --quiet --depth 1 https://github.com/microsoft/vcpkg "$RUNNER_TEMP/vcpkg"
+          "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
+
+      # Without a certificate. macOS then wants the user to allow the first start in its settings, and
+      # to allow input and screen recording again after every update.
+      - name: Build
+        env:
+          VERSION: ${{ needs.release.outputs.version }}
+        run: |
+          export QTDIR="$QT_ROOT_DIR" VCPKG_ROOT="$RUNNER_TEMP/vcpkg"
+          # Again when a download fails: GitHub itself is not always there.
+          for wait in 20 60 0; do
+            cmake --preset mac -DFLOOFY_SIGN_IDENTITY=- -DFLOOFY_VERSION="$VERSION" && break
+            if [ $wait = 0 ]; then exit 1; fi
+            echo "::warning::The build could not be set up; trying again in $wait seconds."
+            sleep $wait
+          done
+          cmake --build --preset mac-deploy
+
+      # Without Qt, as on a Mac where it is not installed.
+      - name: Check that it starts
+        run: |
+          mv "$QT_ROOT_DIR" "$QT_ROOT_DIR.away"
+          macos/check.sh build/deploy/Floofy-macos-arm64.zip
+
+      - name: Add it to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.release.outputs.version }}
+        run: |
+          zip="build/deploy/Floofy-v$VERSION-macos-arm64.zip"
+          mv build/deploy/Floofy-macos-arm64.zip "$zip"
+          gh release upload "v$VERSION" "$zip" --clobber

@@ -1,5 +1,7 @@
-# Builds Floofy for macOS and runs its tests for every push to a branch that is not main. Without a
-# certificate, and without what needs the user's permission: input and the screen.
+# Builds Floofy for macOS and runs its tests for every push to a branch that is not main; main has the
+# release workflow. Without a certificate, and without what needs the user's permission: input and the
+# screen. The packed Floofy.app is kept for a week as the artifact "Floofy for Mac", to try it. It has
+# the version that the next release would get.
 #
 # Apart from the Windows build, as GitHub does not always have a Mac to spare: the job is then cancelled
 # after a quarter of an hour, and can be run again by hand.
@@ -55,9 +57,12 @@ jobs:
           "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
 
       - name: Build
+        shell: bash
         run: |
+          last=$(git ls-remote --tags origin 'v[0-9]*' | sed -nE 's#.*refs/tags/v([0-9]+\.[0-9]+\.[0-9]+)$#\1#p' | sort -V | tail -n 1)
+          IFS=. read -r major minor patch <<< "$last"
           export QTDIR="$QT_ROOT_DIR" VCPKG_ROOT="$RUNNER_TEMP/vcpkg"
-          cmake --preset mac -DFLOOFY_SIGN_IDENTITY=-
+          cmake --preset mac -DFLOOFY_SIGN_IDENTITY=- -DFLOOFY_VERSION="$major.$minor.$((patch + 1))"
           cmake --build --preset mac-debug
           cmake --build --preset mac-debug --target check_remote check_macdisplay check_macvideo
 
@@ -69,3 +74,18 @@ jobs:
           failed=$(grep -E '^(FAIL!|   (Actual|Expected|Loc))|\((Failed|Timeout|Subprocess|SEGFAULT)' "$RUNNER_TEMP/tests.log" | head -40)
           echo "::error title=Tests on the Mac::${failed//$'\n'/%0A}"
           exit 1
+
+      - name: Pack
+        run: cmake --build --preset mac-deploy
+
+      # Without Qt, as on a Mac where it is not installed.
+      - name: Check that it starts
+        run: |
+          mv "$QT_ROOT_DIR" "$QT_ROOT_DIR.away"
+          macos/check.sh build/deploy/Floofy-macos-arm64.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Floofy for Mac
+          path: floofy/build/deploy/Floofy-macos-arm64.zip
+          retention-days: 7
