@@ -64,7 +64,25 @@ jobs:
           export QTDIR="$QT_ROOT_DIR" VCPKG_ROOT="$RUNNER_TEMP/vcpkg"
           cmake --preset mac -DFLOOFY_SIGN_IDENTITY=- -DFLOOFY_VERSION="$major.$minor.$((patch + 1))"
           cmake --build --preset mac-debug
-          cmake --build --preset mac-debug --target check_remote check_macdisplay check_macvideo
+          cmake --build --preset mac-debug --target check_remote check_macdisplay check_maclock check_macvideo
+
+      - name: Try the lock screen
+        continue-on-error: true
+        timeout-minutes: 8
+        env:
+          FLOOFY_CHECK_PASSWORD: floofy4711
+          FLOOFY_CHECK_SECONDS: 100
+        run: |
+          sudo dscl . -passwd "/Users/$USER" "$FLOOFY_CHECK_PASSWORD" || true
+          pmset -g
+          build/Debug/check_maclock "$RUNNER_TEMP/lock-screen"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Lock screen
+          path: ${{ runner.temp }}/lock-screen
+          retention-days: 3
 
       # What failed is also shown on the page of the run, without a look at the log.
       - name: Test
