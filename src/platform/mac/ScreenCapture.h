@@ -4,6 +4,7 @@
 
 #include <CoreGraphics/CoreGraphics.h>
 #include <CoreVideo/CoreVideo.h>
+#include <IOKit/pwr_mgt/IOPMLib.h>
 
 #include <QElapsedTimer>
 #include <QImage>
@@ -12,15 +13,16 @@
 
 #include <memory>
 
-// Pictures of this Mac's main display, taken by ScreenCaptureKit as the display changes. They have the
-// size and the format that the VideoEncoder takes. For one thread, which next() may block.
+// Pictures of this Mac's main display, taken by ScreenCaptureKit as the display changes, also of the lock
+// screen. They have the size and the format that the VideoEncoder takes. For one thread, which next()
+// may block.
 class ScreenCapture
 {
 public:
     enum class Result {
         Picture,   // the screen has changed: see picture()
         Unchanged, // nothing new in the given time
-        Protected, // the lock screen is up
+        Protected, // the lock screen is up, and cannot be captured
         NoDisplay, // no display is on
         Failed,    // there is one, but it cannot be captured, or the user has not allowed it
     };
@@ -53,6 +55,7 @@ private:
 
     Result open();
     void close();
+    void keepAwake();
     void readCursor();
 
     std::shared_ptr<Stream> m_stream; // shared with ScreenCaptureKit's threads
@@ -65,4 +68,7 @@ private:
     Cursor m_cursor;
     bool m_cursorChanged = false;
     QElapsedTimer m_sinceCursor;
+    QElapsedTimer m_sinceOpen;
+    QElapsedTimer m_sinceAwake;
+    IOPMAssertionID m_activity = kIOPMNullAssertionID;
 };

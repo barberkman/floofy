@@ -1,6 +1,7 @@
 #include "ScreenCapture.h"
 
 #include "Displays.h"
+#include "LockScreen.h"
 #include "VideoEncoder.h"
 #include "platform/Screens.h"
 
@@ -16,18 +17,13 @@ namespace {
 constexpr int kFps = 60;
 constexpr int kAnswerSeconds = 3; // ScreenCaptureKit that takes longer than this has failed
 constexpr int kCursorMs = 30;     // between two looks at the cursor
+constexpr int kAwakeMs = 5000;    // between two looks at whether the display is about to go to sleep
 constexpr int kQueue = 6;         // pictures on the way: the newest one here, and those in the encoder
 
 QSize pixelsOf(CGDirectDisplayID display)
 {
     const CfPtr<CGDisplayModeRef> mode(CGDisplayCopyDisplayMode(display));
     return mode ? QSize(int(CGDisplayModeGetPixelWidth(mode.get())), int(CGDisplayModeGetPixelHeight(mode.get()))) : QSize();
-}
-
-bool isLocked()
-{
-    const CfPtr<CFDictionaryRef> session(CGSessionCopyCurrentDictionary());
-    return session && [((__bridge NSDictionary *) session.get())[@"CGSSessionScreenIsLocked"] boolValue];
 }
 
 // Runs something that answers later, and waits for that. False when it takes too long.
@@ -104,8 +100,6 @@ ScreenCapture::~ScreenCapture()
 
 ScreenCapture::Result ScreenCapture::open()
 {
-    if (isLocked())
-        return Result::Protected;
     m_display = CGMainDisplayID();
     m_pixels = pixelsOf(m_display);
     if (m_display == kCGNullDirectDisplay || m_pixels.isEmpty() || CGDisplayIsAsleep(m_display))
@@ -113,6 +107,7 @@ ScreenCapture::Result ScreenCapture::open()
     // Without this, macOS would ask the user again and again.
     if (!CGPreflightScreenCaptureAccess())
         return Result::Failed;
+    const Result failure = LockScreen::isUp() ? Result::Protected : Result::Failed;
 
     __block SCDisplay *display = nil;
     const CGDirectDisplayID wanted = m_display;
@@ -127,7 +122,7 @@ ScreenCapture::Result ScreenCapture::open()
         }];
     });
     if (!listed || !display)
-        return Result::Failed;
+        return failure;
 
     const QSize size = VideoEncoder::sizeFor(m_pixels);
     SCStreamConfiguration *configuration = [[SCStreamConfiguration alloc] init];
@@ -176,7 +171,7 @@ ScreenCapture::Result ScreenCapture::open()
         DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
     NSError *error = nil;
     if (![stream addStreamOutput:output type:SCStreamOutputTypeScreen sampleHandlerQueue:queue error:&error])
-        return Result::Failed;
+        return failure;
     shared->stream = stream;
     shared->output = output;
     m_stream = shared;
@@ -188,10 +183,11 @@ ScreenCapture::Result ScreenCapture::open()
         }];
     });
     if (!answered || !started)
-        return Result::Failed;
+        return failure;
 
     m_screen = QRect(-Screens::desktop().topLeft(), m_pixels);
     ++m_generation;
+    m_sinceOpen.start();
     return Result::Unchanged;
 }
 
@@ -213,6 +209,7 @@ ScreenCapture::Result ScreenCapture::next(int timeoutMs)
         // Another main display or another mode of it needs another stream.
         if (m_stream && (CGMainDisplayID() != m_display || pixelsOf(m_display) != m_pixels))
             close();
+        keepAwake();
         if (!m_stream) {
             const Result opened = open();
             if (opened != Result::Unchanged) {
@@ -232,7 +229,8 @@ ScreenCapture::Result ScreenCapture::next(int timeoutMs)
         }
         if (!m_stream->picture) {
             lock.unlock();
-            if (!isLocked())
+            // Every stream starts with a picture. One that does not, on the lock screen, never will.
+            if (m_picture || m_sinceOpen.elapsed() < kAnswerSeconds * 1000 || !LockScreen::isUp())
                 return Result::Unchanged;
             close();
             return Result::Protected;
@@ -241,6 +239,17 @@ ScreenCapture::Result ScreenCapture::next(int timeoutMs)
         m_presentedAt = m_stream->presentedAt;
         return Result::Picture;
     }
+}
+
+// The lock screen switches the display off after a minute without input, even if something asks macOS
+// to keep it on. There is nothing to capture then.
+void ScreenCapture::keepAwake()
+{
+    if (m_sinceAwake.isValid() && m_sinceAwake.elapsed() < kAwakeMs)
+        return;
+    m_sinceAwake.start();
+    if (LockScreen::isUp() || CGDisplayIsAsleep(CGMainDisplayID()))
+        IOPMAssertionDeclareUserActivity(CFSTR("Floofy shows this screen"), kIOPMUserActiveLocal, &m_activity);
 }
 
 // ScreenCaptureKit does not tell the look of the cursor. AppKit does, though Apple would rather have it

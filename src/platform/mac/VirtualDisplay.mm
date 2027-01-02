@@ -1,6 +1,7 @@
 #include "platform/VirtualDisplay.h"
 
 #include "CfPtr.h"
+#include "LockScreen.h"
 
 #include <QDebug>
 #include <QRect>
@@ -53,6 +54,7 @@ constexpr int kLookMs = 1000;    // how often to see whether everything is still
 constexpr int kPollMs = 50;      // while waiting for macOS
 constexpr int kArrivalMs = 3000; // until a display, a mode or an arrangement must be there
 constexpr int kAttempts = 3;     // every one may make the screens flicker
+constexpr int kUnlockedMs = 3000; // after the lock screen, until displays can be changed again
 constexpr double kFps = 60;      // as many as are sent to the master
 constexpr QSize kLargest(4096, 2304); // more is not sent, see VideoEncoder.mm
 constexpr int kRetinaPercent = 150;   // macOS has only once and twice the size; from here on it is twice
@@ -109,7 +111,7 @@ public:
             m_points = points;
             m_retina = retina;
         }
-        return arrange();
+        return isArranged() || arrange();
     }
 
     // True when nothing had to be done, or it could be.
@@ -258,6 +260,10 @@ void VirtualDisplay::run()
     Display display;
     std::optional<ViewRequest> wanted;
     int attempts = 0; // left to show it
+    // While the lock screen is up, macOS puts off adding and removing a display. Doing that later can
+    // leave it unable to capture any, until it is restarted. So everything stays as it is until then.
+    std::optional<Clock::time_point> locked; // when it was last seen
+    bool postponed = false;                  // there is something to do afterwards
     for (;;) {
         bool changed = false;
         {
@@ -266,7 +272,7 @@ void VirtualDisplay::run()
             // Without a display and without a plan there is nothing to do.
             if (attempts > 0) {
                 // at once
-            } else if (display.isShown() || m_hideAt) {
+            } else if (display.isShown() || postponed || m_hideAt) {
                 Clock::time_point until = Clock::now() + std::chrono::milliseconds(kLookMs);
                 if (m_hideAt)
                     until = std::min(until, *m_hideAt);
@@ -287,6 +293,18 @@ void VirtualDisplay::run()
         }
 
         @autoreleasepool {
+            if (LockScreen::isUp())
+                locked = Clock::now();
+            if (locked && Clock::now() - *locked < std::chrono::milliseconds(kUnlockedMs)) {
+                postponed = postponed || changed || attempts > 0;
+                attempts = 0;
+                if (changed)
+                    emit statusChanged(!isInstalled() ? DisplayStatus::NotInstalled : display.isShown() ? DisplayStatus::On : DisplayStatus::Off);
+                continue;
+            }
+            changed = changed || postponed;
+            postponed = false;
+
             if (changed && !wanted) {
                 attempts = 0;
                 display.hide();

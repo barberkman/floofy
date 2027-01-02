@@ -17,6 +17,7 @@ target_sources(floofy_slave PRIVATE
     src/platform/mac/Displays.h src/platform/mac/Displays.cpp
     src/platform/mac/InputInjector.mm
     src/platform/mac/KeyCodes.h src/platform/mac/KeyCodes.cpp
+    src/platform/mac/LockScreen.h src/platform/mac/LockScreen.mm
     src/platform/mac/ScreenCapture.h src/platform/mac/ScreenCapture.mm
     src/platform/mac/Screens.cpp
     src/platform/mac/StreamerSupport.h src/platform/mac/StreamerSupport.cpp
@@ -129,6 +130,13 @@ qt_add_executable(check_macdisplay EXCLUDE_FROM_ALL
 )
 target_link_libraries(check_macdisplay PRIVATE floofy_slave Qt6::Gui)
 floofy_use_arc(check_macdisplay)
+
+# Manual check that locks this Mac.
+qt_add_executable(check_maclock EXCLUDE_FROM_ALL
+    tests/check_maclock.mm
+)
+target_link_libraries(check_maclock PRIVATE floofy_slave Qt6::Gui)
+floofy_use_arc(check_maclock)
 
 # Manual check that measures encoding and decoding, and capturing the screen.
 qt_add_executable(check_macvideo EXCLUDE_FROM_ALL

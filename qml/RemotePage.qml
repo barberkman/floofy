@@ -244,7 +244,7 @@ Item {
             text: {
                 switch (screen.status) {
                 case RemoteScreen.Protected:
-                    return qsTr("%1 shows its lock screen or a UAC prompt. If it is a Windows PC, you can see and use those from here: turn on \u201cPrograms that run as administrator\u201d in Floofy's settings there.").arg(page.slaveName)
+                    return qsTr("%1 shows its lock screen or a UAC prompt, and cannot show that here. If it is a Windows PC, turn on \u201cPrograms that run as administrator\u201d in Floofy's settings there. Otherwise, unlock it there.").arg(page.slaveName)
                 case RemoteScreen.NoDisplay:
                     return qsTr("%1 has no display that is on, so there is nothing to show.").arg(page.slaveName)
                 case RemoteScreen.Failed:

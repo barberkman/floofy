@@ -36,7 +36,8 @@ namespace SyncFlag {
 enum : quint8 { Delete = 1, Confirmed = 2 };
 }
 namespace ScreenStatus {
-// Protected: a UAC prompt or the lock screen, which a slave without the service cannot show.
+// Protected: a UAC prompt or the lock screen, which a slave on Windows cannot show without the service.
+// A Mac can show its lock screen, and says this only when it fails to.
 enum : quint8 { Showing = 1, Protected = 2, NoDisplay = 3, Failed = 4 };
 }
 namespace ViewMode {

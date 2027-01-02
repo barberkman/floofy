@@ -16,7 +16,8 @@
 // this process ends.
 //
 // Changing displays takes up to a few seconds, so it happens on a thread of its own. On Windows, that
-// thread also gives the sign of life the driver waits for.
+// thread also gives the sign of life the driver waits for. On a Mac, it waits while the lock screen is
+// up, and makes the change after that.
 class VirtualDisplay : public QObject
 {
     Q_OBJECT
