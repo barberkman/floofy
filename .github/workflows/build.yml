@@ -159,7 +159,7 @@ jobs:
           VERSION: ${{ steps.version.outputs.next }}
           AFTER: ${{ steps.version.outputs.after }}
         run: |
-          gh release download "v$env:LAST" --repo $env:GITHUB_REPOSITORY --pattern '*.zip' --dir $env:TEMP\old
+          gh release download "v$env:LAST" --repo $env:GITHUB_REPOSITORY --pattern '*-windows-x64.zip' --dir $env:TEMP\old
           Expand-Archive "$env:TEMP\old\*.zip" "$env:TEMP\old\v$env:LAST"
           $deploy = Resolve-Path build\deploy
           # Not through the short name of the folder, which a process does not report.
