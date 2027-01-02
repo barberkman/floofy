@@ -23,6 +23,7 @@
 #include <QEventLoop>
 #include <QGuiApplication>
 #include <QProcess>
+#include <QRegularExpression>
 #include <QTimer>
 
 #import <AppKit/AppKit.h>
@@ -96,6 +97,12 @@ int contrast(CVPixelBufferRef picture)
     }
     CVPixelBufferUnlockBaseAddress(picture, kCVPixelBufferLock_ReadOnly);
     return brightest - darkest;
+}
+
+int end()
+{
+    std::printf(s_failures ? "\n%d of the checks failed\n" : "\nall is well\n", s_failures);
+    return s_failures ? 1 : 0;
 }
 
 // Captures for that long, as the ScreenStreamer does, and keeps the last picture as a file. Returns the
@@ -176,11 +183,14 @@ bool unlock(ScreenCapture &capture, const QString &picture)
     for (const char letter : password)
         press(injector, letter);
     const QString typed = look(capture, 1000, picture, "with the password typed");
-    const QString hint = "Password";
-    report(empty.contains(hint, Qt::CaseInsensitive) && !typed.contains(hint, Qt::CaseInsensitive), "  the field was empty, and is not any more");
+    static const QRegularExpression dots("[\u2022\u25CF.]{4}");
+    report(!empty.contains(dots) && typed.contains(dots), "  the field was empty, and has dots now");
     press(injector, '\r');
     injector.leave();
-    return waitUntil(15000, [] { return !LockScreen::isUp(); });
+    if (waitUntil(15000, [] { return !LockScreen::isUp(); }))
+        return true;
+    look(capture, 1000, picture + "-refused", "still locked");
+    return false;
 }
 
 QString describe()
@@ -215,7 +225,7 @@ int main(int argc, char *argv[])
     report(lock(), "locked");
     look(running, 3000, "2-lock-screen", "the lock screen, with a stream from before");
     ScreenCapture fresh;
-    look(fresh, seconds * 1000, "3-lock-screen-new-stream", "the lock screen, with a new stream");
+    const QString lockScreen = look(fresh, seconds * 1000, "3-lock-screen-new-stream", "the lock screen, with a new stream");
     report(!CGDisplayIsAsleep(CGMainDisplayID()), "  the display is on");
 
     QProcess::execute("/usr/bin/pmset", { "displaysleepnow" });
@@ -230,10 +240,13 @@ int main(int argc, char *argv[])
     wait(4000);
     report(status == DisplayStatus::Off && describe() == before, "the virtual display waits: " + describe());
 
-    report(unlock(fresh, "4-password"), "unlocked");
+    const bool unlocked = unlock(fresh, "4-password");
+    report(unlocked, "unlocked");
+    if (!unlocked)
+        return end(); // the rest would only fail as well
     QElapsedTimer sinceUnlocked;
     sinceUnlocked.start();
-    look(fresh, 1500, "5-desktop", "the desktop, with the stream from the lock screen");
+    report(look(fresh, 1500, "5-desktop", "the desktop, with the stream from the lock screen") != lockScreen, "  the lock screen is gone");
     report(describe() == before, "  the virtual display still waits: " + describe());
     report(waitUntil(15000, [&] { return status == DisplayStatus::On; }) && Screens::monitors().value(0) == QRect(QPoint(), kView),
            QString("  it came %1 ms after that: ").arg(sinceUnlocked.elapsed()) + describe());
@@ -248,7 +261,5 @@ int main(int argc, char *argv[])
     report(unlock(fresh, "8-password"), "unlocked");
     report(waitUntil(15000, [&] { return status == DisplayStatus::Off && describe() == before; }), "  and then goes: " + describe());
     look(fresh, 3000, "9-desktop", "the desktop");
-
-    std::printf(s_failures ? "\n%d of the checks failed\n" : "\nall is well\n", s_failures);
-    return s_failures ? 1 : 0;
+    return end();
 }
