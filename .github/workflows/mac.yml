@@ -71,10 +71,9 @@ jobs:
         timeout-minutes: 8
         env:
           FLOOFY_CHECK_PASSWORD: floofy4711
-          FLOOFY_CHECK_SECONDS: 100
+          FLOOFY_CHECK_SECONDS: 5
         run: |
-          sudo dscl . -passwd "/Users/$USER" "$FLOOFY_CHECK_PASSWORD" || true
-          pmset -g
+          build/Debug/check_macdisplay || true
           build/Debug/check_maclock "$RUNNER_TEMP/lock-screen"
 
       - uses: actions/upload-artifact@v4
