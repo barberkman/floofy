@@ -1,6 +1,7 @@
 // Manual check, not part of ctest because it changes this Mac's displays for about half a minute. Shows
 // the virtual display in several sizes and says how long each change took, and whether everything is
-// back afterwards, also after a crash.
+// back afterwards, also after a crash. And whether it leaves them alone while the lock screen is up, which
+// is only pretended here; check_maclock has a real one.
 //
 //   cmake --build --preset mac-debug --target check_macdisplay
 //   build/Debug/check_macdisplay [monitor]
@@ -10,6 +11,7 @@
 #include "platform/VirtualDisplay.h"
 #include "platform/mac/CfPtr.h"
 #include "platform/mac/Displays.h"
+#include "platform/mac/LockScreen.h"
 
 #include <QElapsedTimer>
 #include <QEventLoop>
@@ -20,6 +22,7 @@
 #import <AppKit/AppKit.h>
 
 #include <algorithm>
+#include <atomic>
 #include <csignal>
 #include <cstdio>
 #include <functional>
@@ -32,6 +35,7 @@ namespace {
 
 constexpr int kTimeoutMs = 20000;
 int s_failures = 0;
+std::atomic<bool> s_locked{ false };
 
 void report(bool ok, const QString &what)
 {
@@ -112,6 +116,12 @@ void show(VirtualDisplay &display, const ViewRequest &view, int monitors)
 
 } // namespace
 
+// In place of the real one, which the linker then leaves out of this program.
+bool LockScreen::isUp()
+{
+    return s_locked;
+}
+
 @interface CGVirtualDisplayMode : NSObject
 - (instancetype)initWithWidth:(uint32_t)width height:(uint32_t)height refreshRate:(double)refreshRate;
 @end
@@ -186,7 +196,23 @@ int main(int argc, char *argv[])
         report(waitUntil(5000, [&] { return describe() == before; }), "  the displays are back: " + describe());
         wait(1500);
         report(describe() == before, "  and stay: " + describe());
-        show(display, { ViewMode::FitAlone, 1500, 900, 100, 60 }, others); // and is gone with the object
+
+        s_locked = true;
+        const ViewRequest view{ ViewMode::FitAlone, 1500, 900, 100, 60 };
+        report(change(display, [&] { display.show(view); }) == DisplayStatus::Off, "locked: it is not shown");
+        wait(4000);
+        report(describe() == before, "  the displays are as before: " + describe());
+        report(change(display, [&] { s_locked = false; }, &took) == DisplayStatus::On && took >= 2000, QString("unlocked: shown after %1 ms").arg(took));
+        const QString with = describe();
+        s_locked = true;
+        wait(1500);
+        report(change(display, [&] { display.hide(0); }) == DisplayStatus::On, "locked: it is not hidden");
+        wait(4000);
+        report(describe() == with, "  the displays are as before: " + describe());
+        report(change(display, [&] { s_locked = false; }, &took) == DisplayStatus::Off && took >= 2000, QString("unlocked: hidden after %1 ms").arg(took));
+        report(waitUntil(5000, [&] { return describe() == before; }), "  the displays are back: " + describe());
+
+        show(display, view, others); // and is gone with the object
     }
     report(waitUntil(5000, [&] { return describe() == before; }), "  the displays are back: " + describe());
 

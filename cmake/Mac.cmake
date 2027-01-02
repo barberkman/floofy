@@ -135,7 +135,7 @@ floofy_use_arc(check_macdisplay)
 qt_add_executable(check_maclock EXCLUDE_FROM_ALL
     tests/check_maclock.mm
 )
-target_link_libraries(check_maclock PRIVATE floofy_slave Qt6::Gui)
+target_link_libraries(check_maclock PRIVATE floofy_slave Qt6::Gui "-framework Vision")
 floofy_use_arc(check_maclock)
 
 # Manual check that measures encoding and decoding, and capturing the screen.

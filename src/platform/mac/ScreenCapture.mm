@@ -241,8 +241,8 @@ ScreenCapture::Result ScreenCapture::next(int timeoutMs)
     }
 }
 
-// The lock screen switches the display off after a minute without input, even if something asks macOS
-// to keep it on. There is nothing to capture then.
+// The lock screen switches the display off after about a minute without input, and then there is nothing
+// to capture.
 void ScreenCapture::keepAwake()
 {
     if (m_sinceAwake.isValid() && m_sinceAwake.elapsed() < kAwakeMs)

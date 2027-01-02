@@ -1,5 +1,6 @@
-// Manual check, not part of ctest because it locks this Mac twice. Is the lock screen captured, can the
-// password be typed there, and does the virtual display wait until it is gone?
+// Manual check, not part of ctest because it locks this Mac twice. Is the lock screen captured, also when
+// its display was asleep, can the password be typed there, and does the virtual display wait until it is
+// gone?
 //
 //   cmake --build --preset mac-debug --target check_maclock
 //   build/Debug/check_maclock [folder for the pictures]
@@ -21,10 +22,12 @@
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QGuiApplication>
+#include <QProcess>
 #include <QTimer>
 
 #import <AppKit/AppKit.h>
 #import <VideoToolbox/VideoToolbox.h>
+#import <Vision/Vision.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -67,7 +70,18 @@ void wait(int ms)
     waitUntil(ms, [] { return false; });
 }
 
-// What a user would see: nothing is captured if this is the same everywhere.
+// What a user could read there.
+QString textOf(CGImageRef image)
+{
+    VNRecognizeTextRequest *request = [[VNRecognizeTextRequest alloc] init];
+    [[[VNImageRequestHandler alloc] initWithCGImage:image options:@{}] performRequests:@[ request ] error:nil];
+    QStringList lines;
+    for (VNRecognizedTextObservation *line in request.results)
+        lines.append(QString::fromNSString([line topCandidates:1].firstObject.string));
+    return lines.join(" | ");
+}
+
+// Nothing is captured if this is the same everywhere.
 int contrast(CVPixelBufferRef picture)
 {
     CVPixelBufferLockBaseAddress(picture, kCVPixelBufferLock_ReadOnly);
@@ -84,8 +98,9 @@ int contrast(CVPixelBufferRef picture)
     return brightest - darkest;
 }
 
-// Captures for that long, as the ScreenStreamer does, and keeps the last picture as a file.
-void look(ScreenCapture &capture, int ms, const QString &name, const QString &what)
+// Captures for that long, as the ScreenStreamer does, and keeps the last picture as a file. Returns the
+// text in it.
+QString look(ScreenCapture &capture, int ms, const QString &name, const QString &what)
 {
     int pictures = 0, problems = 0;
     QElapsedTimer timer;
@@ -104,11 +119,15 @@ void look(ScreenCapture &capture, int ms, const QString &name, const QString &wh
     report(seen > 20, QString("%1: %2 pictures in %3 s, the last with a contrast of %4, and %5 times none")
                           .arg(what).arg(pictures).arg(ms / 1000).arg(seen).arg(problems));
     if (!picture)
-        return;
+        return QString();
     CfPtr<CGImageRef> image;
     VTCreateCGImageFromCVPixelBuffer(picture, nullptr, image.out());
     NSBitmapImageRep *bitmap = [[NSBitmapImageRep alloc] initWithCGImage:image.get()];
     [[bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:s_folder.filePath(name + ".png").toNSString() atomically:YES];
+    const QString text = textOf(image.get());
+    std::printf("      it reads: %s\n", qPrintable(text));
+    std::fflush(stdout);
+    return text;
 }
 
 bool lock()
@@ -153,9 +172,12 @@ bool unlock(ScreenCapture &capture, const QString &picture)
     injector.button(floofy::Button::Left, true, screen.width() / 2, screen.height() / 2);
     injector.button(floofy::Button::Left, false, screen.width() / 2, screen.height() / 2);
     wait(1500); // the password field comes
+    const QString empty = look(capture, 1000, picture + "-field", "the password field");
     for (const char letter : password)
         press(injector, letter);
-    look(capture, 1000, picture, "with the password typed");
+    const QString typed = look(capture, 1000, picture, "with the password typed");
+    const QString hint = "Password";
+    report(empty.contains(hint, Qt::CaseInsensitive) && !typed.contains(hint, Qt::CaseInsensitive), "  the field was empty, and is not any more");
     press(injector, '\r');
     injector.leave();
     return waitUntil(15000, [] { return !LockScreen::isUp(); });
@@ -195,6 +217,14 @@ int main(int argc, char *argv[])
     ScreenCapture fresh;
     look(fresh, seconds * 1000, "3-lock-screen-new-stream", "the lock screen, with a new stream");
     report(!CGDisplayIsAsleep(CGMainDisplayID()), "  the display is on");
+
+    QProcess::execute("/usr/bin/pmset", { "displaysleepnow" });
+    if (waitUntil(5000, [] { return CGDisplayIsAsleep(CGMainDisplayID()); })) {
+        ScreenCapture waking;
+        look(waking, 10000, "3-lock-screen-woken", "the lock screen, after the display was asleep");
+    } else {
+        std::printf("      the display does not go to sleep\n");
+    }
 
     display.show({ ViewMode::FitAlone, kView.width(), kView.height(), 100, 60 });
     wait(4000);
